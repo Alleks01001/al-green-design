@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { useProjectStore } from "@/stores/projectStore";
@@ -387,12 +387,24 @@ function addPlantModel(group: THREE.Group, entity: CadEntity, terrainY: number, 
 export function ThreeViewport() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const cameraStateRef = useRef({ azimuth: Math.atan2(16, 17), elevation: .63, radius: 26 });
-  const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings } = useProjectStore();
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode } = useProjectStore();
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
 
   useEffect(() => {
     const mount = mountRef.current;
-    if (!mount) return;
+    if (!mount || webglUnavailable) return;
+
+    // WebGL can be disabled or unavailable even in an otherwise supported browser.
+    // Initialize before allocating scene resources or registering any listeners.
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    } catch (error) {
+      console.warn("AL Green: 3D-Renderer konnte nicht initialisiert werden.", error);
+      setWebglUnavailable(true);
+      return;
+    }
 
     const scene = new THREE.Scene();
     const environment = {
@@ -410,7 +422,6 @@ export function ThreeViewport() {
     camera.position.set(Math.sin(initialCamera.azimuth) * initialHorizontal, Math.sin(initialCamera.elevation) * initialCamera.radius, Math.cos(initialCamera.azimuth) * initialHorizontal);
     camera.lookAt(0, 0.8, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
     const qualityScale = renderSettings.quality === "ultra" ? 2.4 : renderSettings.quality === "high" ? 1.8 : 1.15;
     renderer.setPixelRatio(Math.min(devicePixelRatio, qualityScale));
     renderer.setSize(mount.clientWidth, mount.clientHeight);
@@ -669,7 +680,19 @@ export function ThreeViewport() {
       renderer.dispose();
       mount.replaceChildren();
     };
-  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings]);
+  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, webglUnavailable]);
+
+  if (webglUnavailable) {
+    return (
+      <section className="viewportCard threeCard">
+        <div className="threeUnavailable" role="status">
+          <strong>3D-Ansicht nicht verfügbar</strong>
+          <p>WebGL konnte in diesem Browser nicht gestartet werden. Dein Projekt bleibt erhalten und lässt sich im 2D-Editor weiterbearbeiten.</p>
+          <button type="button" onClick={() => setViewMode("2d")}>Zum 2D-Editor</button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="viewportCard threeCard">
