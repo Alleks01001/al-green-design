@@ -78,4 +78,45 @@ assert.deepEqual(uniformBeamForces(3,0),{reactionKN:0,shearKN:0,momentKNm:0});
 for(const [l,q] of [[0,3],[-1,3],[3,-1],[Infinity,3],[3,NaN],[1e300,1e300]]) assert.equal(uniformBeamForces(l,q),null);
 assert.equal(isStructuralCandidate({kind:"building"}),true);
 assert.equal(isStructuralCandidate({kind:"plant"}),false);
+
+// Test the separate workspace against a project fixture, without rewriting the CAD selection.
+const React=require("react"), {act,create}=require("react-test-renderer");
+const storePath=require.resolve("@/stores/projectStore");
+const fixture={id:"project-a",name:"Testprojekt",selectedIds:["beam-a"],layers:[{id:"eg",name:"Erdgeschoss"}],entities:[
+  {id:"beam-a",kind:"building",name:"Holzträger",layerId:"eg",shape:"rectangle",width:4,depth:.2,height:.3,metadata:{objectType:"beam"}},
+  {id:"beam-b",kind:"building",name:"Stahlträger",layerId:"eg",shape:"rectangle",width:6,depth:.2,height:.3,metadata:{objectType:"steel-beam"}},
+  {id:"wall-a",kind:"wall",name:"Wand",layerId:"eg",shape:"line",width:.3,depth:5,height:3,points:[{x:0,y:0},{x:5,y:0}]},
+  {id:"plant-a",kind:"plant",name:"Baum",layerId:"eg"}
+]};
+require.cache[storePath]={id:storePath,filename:storePath,loaded:true,exports:{useProjectStore:()=>fixture}};
+const {StructuralWorkspace}=require("@/components/bim/StructuralWorkspace");
+let closed=0,opened=0,tree;
+const dialog={open:false,showModal(){this.open=true;opened++;},close(){this.open=false;}};
+const renderWorkspace=()=>React.createElement(StructuralWorkspace,{onClose:()=>closed++});
+act(()=>{tree=create(renderWorkspace(),{createNodeMock:element=>element.type==="dialog"?dialog:null});});
+assert.equal(opened,1);
+const buttons=()=>tree.root.findAllByType("button").filter(button=>typeof button.props["aria-pressed"]==="boolean");
+assert.equal(buttons().length,3,"Only structural candidates appear");
+assert.equal(buttons().filter(button=>button.props["aria-pressed"]).length,1);
+const fields=()=>tree.root.findAllByType("input").filter(input=>input.props.type==="number");
+assert.equal(fields().length,2,"CAD beam selection is carried over");
+act(()=>fields()[0].props.onChange({target:{value:"4"}}));
+act(()=>fields()[1].props.onChange({target:{value:"5"}}));
+assert.ok(tree.root.findAllByType("strong").some(node=>node.children.join("")==="10 kNm"));
+act(()=>buttons()[1].props.onClick());
+assert.equal(fields()[0].props.value,"","Switching beams clears calculation inputs");
+assert.deepEqual(fixture.selectedIds,["beam-a"],"Workspace does not mutate CAD selection");
+const search=()=>tree.root.findByProps({type:"search"});
+act(()=>search().props.onChange({target:{value:"Wand"}}));
+assert.equal(buttons().length,1);
+act(()=>buttons()[0].props.onClick());
+assert.equal(fields().length,0,"No beam calculation for walls");
+act(()=>search().props.onChange({target:{value:"not found"}}));
+assert.ok(JSON.stringify(tree.toJSON()).includes("Keine passenden Bauteile"));
+act(()=>tree.root.findByType("dialog").props.onCancel({preventDefault(){}}));
+assert.equal(closed,1);
+act(()=>{fixture.entities=[];tree.update(renderWorkspace());});
+assert.ok(JSON.stringify(tree.toJSON()).includes("Keine geeigneten Bauteile"));
+act(()=>tree.unmount());
+assert.equal(dialog.open,false);
 console.log(`${OBJECT_CATALOG.length} Katalogobjekte, ${EXTENDED_OBJECT_CATALOG.length} neue Modelle, ${PLANT_CATALOG.length} Pflanzen, Suchfilter und Statik-Schnittgrößen geprüft.`);
