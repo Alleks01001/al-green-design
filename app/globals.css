@@ -137,6 +137,22 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .leftColumn::-webkit-scrollbar-track,.inspector::-webkit-scrollbar-track{background:rgba(255,255,255,.14);border-radius:999px}
 .leftColumn::-webkit-scrollbar-thumb,.inspector::-webkit-scrollbar-thumb{background:#965066;border:2px solid transparent;background-clip:padding-box;border-radius:999px}
 .workspace,.viewportCard{overscroll-behavior:contain}
+.libraryScopes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.libraryScopes button,.libraryResults button,.objectFilters>button{border:1px solid #d8c4c9;border-radius:10px;background:#fff;color:#5f2334;padding:12px;font-size:13px;cursor:pointer}
+.libraryScopes button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:6px;min-height:54px}
+.libraryScopes button[aria-pressed=true],.libraryResults button[aria-pressed=true]{background:#6c2639;color:#fff;border-color:#6c2639}
+.libraryWorkspace .objectFilters{grid-template-columns:minmax(220px,2fr) minmax(150px,1fr) minmax(150px,1fr) auto;max-width:none}
+.libraryResults{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;color:#5f2334;font-weight:700;font-size:13px}
+.libraryResults>div{display:flex;gap:5px}
+.structuralOverview .metricGrid strong{overflow-wrap:anywhere}
+.structuralWarning{border-left:3px solid #b76d34;padding:8px;background:#fff2dc;color:#673c20;font-size:11px;line-height:1.5}
+.structuralDiagram{display:block;width:100%;margin:12px 0;background:#f8f2ed;border-radius:8px}
+.structuralOverview .compactField{display:grid;grid-template-columns:1fr;gap:4px}
+.objectDatabasePanel.libraryWorkspace .objectList{grid-template-columns:1fr}
+.objectDatabasePanel.libraryWorkspace .objectList .libraryItem{display:grid;grid-template-columns:48px minmax(140px,1.4fr) minmax(120px,1fr) minmax(120px,1fr) minmax(120px,1fr);align-items:center;gap:14px;min-height:76px;text-align:left}
+.objectList .libraryCardAction{margin-top:0}
+@media(max-width:900px){.libraryScopes{grid-template-columns:repeat(2,minmax(0,1fr))}.libraryWorkspace .objectFilters{grid-template-columns:1fr 1fr}.objectDatabasePanel.libraryWorkspace .objectList .libraryItem{grid-template-columns:48px 1fr;gap:8px}.objectList .libraryItem> :not(.objectThumb){grid-column:2}.objectList .objectThumb{grid-row:1/5}}
+@media(max-width:520px){.libraryWorkspace .objectFilters{grid-template-columns:1fr}.libraryScopes button,.libraryResults button,.objectFilters>button{font-size:12px}.libraryWorkspace .libraryFilters input,.libraryWorkspace .libraryFilters select{font-size:16px}}
 
 /* Studio 2.2 BIM Engine */
 .bimDataSection { border-color: rgba(93, 180, 126, .35); }
@@ -352,3 +368,11 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .openingMessage{margin:8px 0 0;padding:7px;border:1px solid #dfc8cd;border-radius:8px;background:#f8eeee;color:#794451;font-size:8px;line-height:1.4}.openingMessage.success{border-color:#b9d2b5;background:#edf6e9;color:#35603a}
 .architectureOpening2d{cursor:pointer}.elevationOpening rect{stroke:#57303b;stroke-width:3}.elevationOpening line{stroke:#55717b;stroke-width:2}.elevationOpening.selected rect{stroke:#ff9d32;stroke-width:5}
 @media(max-width:760px){.openingCatalogGrid{grid-template-columns:1fr}}
+
+/* Library refinements must follow the base full-page and mobile styles. */
+.libraryWorkspace .libraryFilters.objectFilters{grid-template-columns:minmax(220px,2fr) minmax(150px,1fr) minmax(150px,1fr) auto;max-width:none}
+.objectDatabasePanel.libraryWorkspace .libraryGrid.objectList{grid-template-columns:1fr}
+.objectDatabasePanel.libraryWorkspace .objectList .libraryItem{min-height:76px}
+.libraryWorkspace .objectList .libraryItem strong,.libraryWorkspace .objectList .libraryItem small,.libraryWorkspace .objectList .libraryItem em{margin-top:0}
+@media(max-width:900px){.libraryWorkspace .libraryFilters.objectFilters{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.libraryWorkspace .libraryFilters.objectFilters{grid-template-columns:1fr}.libraryWorkspace .libraryFilters input,.libraryWorkspace .libraryFilters select{font-size:16px}}

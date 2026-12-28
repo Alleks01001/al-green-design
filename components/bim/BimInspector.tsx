@@ -3,6 +3,7 @@
 import { entityArea, entityCenter, entityVolume, polylineLength, roundMetric } from "@/core/cad/geometry";
 import { calculateLineCost, calculateProjectCost } from "@/engines/cost/costEngine";
 import { useProjectStore } from "@/stores/projectStore";
+import { StructuralOverview } from "./StructuralOverview";
 import type { BimProperties, CadEntity, MaintenanceCycle, ProjectPhase } from "@/types/domain";
 
 const phases: ProjectPhase[] = ["Bestand", "Abbruch", "Neubau", "Optional"];
@@ -19,12 +20,12 @@ export function BimInspector() {
   const totalVolume = entities.reduce((sum, entity) => sum + entityVolume(entity), 0);
 
   function exportBimCsv() {
-    const header = ["Objekt", "Kategorie", "Klassifikation", "Phase", "Einheit", "Menge", "Verschnitt %", "Material €/E", "Arbeit €/E", "Gesamt €", "CO2 kg"];
+    const header = ["Objekt", "Kategorie", "Klassifikation", "Phase", "Einheit", "Menge", "Verschnitt %", "Material €/E", "Arbeit €/E", "Gesamt €", "CO2 kg", "Bewertungsstatus"];
     const rows = bim.map(item => {
       const entity = entities.find(e => e.id === item.entityId);
       const line = calculateLineCost(item);
       return [entity?.name ?? item.entityId, item.category, item.classification, item.phase, item.unit, item.quantity, item.wastePercent,
-        item.unitPrice, item.laborUnitPrice, line.total.toFixed(2), line.carbonKg.toFixed(2)];
+        item.unitPrice, item.laborUnitPrice, line.total.toFixed(2), line.carbonKg.toFixed(2), item.custom?.estimateMissing===true ? "Katalogwerte offen / manuell prüfen" : "Planungsrichtwert"];
     });
     const csv = [header, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(";")).join("\n");
     const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
@@ -48,8 +49,10 @@ export function BimInspector() {
       {selectedBim ? <BimEditor item={selectedBim} onUpdate={patch => updateBim(selectedBim.entityId, patch)} /> : <p className="muted">Ein Objekt mit BIM-Datensatz auswählen.</p>}
     </section>
 
+    <StructuralOverview key={selectedIds.length===1 ? selected?.id : "none"} entity={selectedIds.length===1 ? selected : undefined}/>
     <section className="inspectorSection">
       <div className="sectionHeading"><h2>Kosten & Ökologie</h2><button type="button" onClick={exportBimCsv}>CSV</button></div>
+      {bim.some(item=>item.custom?.estimateMissing===true) && <p className="muted">Teilsumme: Katalogobjekte mit offenem Preis/CO₂ sind nicht vollständig bewertet.</p>}
       <label className="compactField"><span>Umsatzsteuer %</span><input type="number" min="0" step="0.5" defaultValue={vatPercent} onBlur={e => setVatPercent(Number(e.target.value) || 0)} /></label>
       <div className="metricGrid">
         <div><span>Material</span><strong>{money(cost.material)}</strong></div><div><span>Arbeit</span><strong>{money(cost.labor)}</strong></div>

@@ -1,0 +1,86 @@
+import * as THREE from "three";
+import { definitionForEntity, growthFactor } from "@/engines/plants/plantIntelligence";
+import type { CadEntity, RenderQuality } from "@/types/domain";
+
+function randomFor(id: string) {
+  let state=2166136261;
+  for(const char of id) state=Math.imul(state^char.charCodeAt(0),16777619);
+  return () => {state=(Math.imul(state,1664525)+1013904223)|0;return (state>>>0)/4294967296;};
+}
+
+const flowers: Record<string,string> = {"rosa":"#d78da6","rosa/blau":"#a489c5","rot":"#b74352","violett":"#8870b3","violettblau":"#7275b8","weiß":"#f0ebdc","weiß/rosa":"#f0d7dc","purpur":"#b04b8b","gelb":"#e7c452","goldgelb":"#dfad38","altrosa":"#be8496","gelbgrün":"#b9be72","silbrig":"#c3c4b8","braungold":"#b79a61","goldbraun":"#a68c57","braunviolett":"#977b87","grünbraun":"#9d9a64","gelblich":"#d4c986","grün":"#819762"};
+
+export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: number, years: number, selected: boolean, quality: RenderQuality) {
+  const definition=definitionForEntity(entity);
+  const factor=growthFactor(definition,years);
+  const w=Math.max(.25,entity.width*factor),d=Math.max(.25,entity.depth*factor),h=Math.max(.24,entity.height*factor);
+  const type=definition?.category ?? (entity.height>2.5?"tree":"shrub");
+  const rnd=randomFor(entity.id);
+  root.position.set(entity.position.x,baseY,entity.position.y);
+  root.rotation.y=THREE.MathUtils.degToRad(entity.rotation);
+  const foliage=new THREE.Color(selected?"#83a65c":definition?.evergreen?"#375e42":type==="grass"?"#829c58":"#517d42");
+  const stemMat=new THREE.MeshStandardMaterial({color:definition?.botanicalName.startsWith("Betula")?"#b4a99b":"#72513c",roughness:.96});
+  const branch=(a:THREE.Vector3,b:THREE.Vector3,r:number) => {
+    const delta=b.clone().sub(a);
+    const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.55,r,delta.length(),7),stemMat);
+    mesh.position.copy(a).add(b).multiplyScalar(.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());mesh.castShadow=true;root.add(mesh);
+  };
+  type Cluster={x:number;y:number;z:number;sx:number;sy:number;sz:number};
+  const leaves:Cluster[]=[];
+  const blooms:Cluster[]=[];
+  const count=quality==="preview"?22:quality==="ultra"?72:44;
+  if(type==="tree") {
+    branch(new THREE.Vector3(),new THREE.Vector3(0,h*.72,0),Math.min(w,d,h)*.045);
+    for(let i=0;i<7;i++){
+      const a=i/7*Math.PI*2+rnd()*.4;
+      branch(new THREE.Vector3(0,h*(.27+rnd()*.12),0),new THREE.Vector3(Math.cos(a)*w*.3,h*(.52+rnd()*.22),Math.sin(a)*d*.3),Math.min(w,d,h)*.015);
+    }
+    for(let i=0;i<count;i++){
+      const a=rnd()*Math.PI*2,t=rnd(),r=Math.sqrt(rnd())*(definition?.evergreen?(1-t*.75):Math.sin(Math.PI*(.18+t*.72)));
+      const s=.11+rnd()*.12;
+      leaves.push({x:Math.cos(a)*w*.32*r,y:h*(.43+.45*t),z:Math.sin(a)*d*.32*r,sx:w*s,sy:h*(.09+rnd()*.08),sz:d*s});
+    }
+  } else if(type==="grass") {
+    stemMat.dispose();
+    // Broad tapered blades in a single instanced mesh instead of dozens of draw calls.
+    const bladeGeometry=new THREE.BufferGeometry();
+    bladeGeometry.setAttribute("position",new THREE.Float32BufferAttribute([-.5,0,0,.5,0,0,.27,.54,.24,-.27,.54,.24,0,1,.65],3));
+    bladeGeometry.setIndex([0,1,2,0,2,3,3,2,4]);bladeGeometry.computeVertexNormals();
+    const material=new THREE.MeshStandardMaterial({color:0xffffff,side:THREE.DoubleSide,roughness:1});
+    const blades=new THREE.InstancedMesh(bladeGeometry,material,count);
+    const dummy=new THREE.Object3D();
+    for(let i=0;i<count;i++){
+      const a=i*2.399963;
+      dummy.position.set(Math.cos(a)*w*.08,0,Math.sin(a)*d*.08);
+      dummy.rotation.set(0,a,0);dummy.scale.set(w*(.035+rnd()*.035),h*(.60+rnd()*.4),Math.min(w,d)*(.32+rnd()*.26));
+      dummy.updateMatrix();blades.setMatrixAt(i,dummy.matrix);blades.setColorAt(i,foliage.clone().multiplyScalar(.78+rnd()*.48));
+    }
+    blades.castShadow=true;blades.receiveShadow=true;blades.computeBoundingBox();blades.computeBoundingSphere();root.add(blades);return;
+  } else {
+    stemMat.dispose();
+    for(let i=0;i<count;i++){
+      const a=rnd()*Math.PI*2,r=Math.sqrt(rnd()),s=.12+rnd()*.13;
+      leaves.push({x:Math.cos(a)*w*.34*r,y:h*(.16+rnd()*.55)*(1-.18*r),z:Math.sin(a)*d*.34*r,sx:w*s,sy:h*(.14+rnd()*.18),sz:d*s});
+    }
+  }
+  if((definition?.bloomMonths.length && !definition.evergreen) || type==="perennial" || definition?.id==="plant-lavender"){
+    const n=type==="tree"?8:type==="perennial"?16:12;
+    for(let i=0;i<n;i++){
+      const a=i*2.399963, r=.18+rnd()*.16,s=type==="tree"?.025:.065;
+      blooms.push({x:Math.cos(a)*w*r,y:h*(type==="tree"?.69+rnd()*.22:.67+rnd()*.25),z:Math.sin(a)*d*r,sx:w*s,sy:h*(type==="perennial"?.11:.045),sz:d*s});
+    }
+  }
+  function instances(items:Cluster[],color:THREE.Color,detail:number) {
+    if(!items.length)return;
+    const mesh=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,detail),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.95}),items.length);
+    const dummy=new THREE.Object3D();
+    items.forEach((v,i)=>{
+      dummy.position.set(v.x,v.y,v.z);dummy.scale.set(v.sx,v.sy,v.sz);dummy.rotation.set(rnd(),rnd()*Math.PI,rnd());
+      dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,color.clone().multiplyScalar(.79+rnd()*.42));
+    });
+    mesh.castShadow=true;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();root.add(mesh);
+  }
+  instances(leaves,foliage,quality==="ultra"?2:1);
+  instances(blooms,new THREE.Color(flowers[definition?.flowerColor.toLowerCase()??""]??"#d8b3c3"),1);
+}

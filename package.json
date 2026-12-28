@@ -13,7 +13,8 @@
     "test:designer": "node scripts/validate-garden-designer.mjs",
     "test:persistence": "node scripts/validate-project-persistence.mjs",
     "test:webgl": "node scripts/validate-webgl-fallback.mjs",
-    "verify": "npm run typecheck && npm run test:designer && npm run test:persistence && npm run test:webgl && npm run build && npm run validate:alpha8",
+    "test:library": "node scripts/validate-library-models.mjs",
+    "verify": "npm run typecheck && npm run test:designer && npm run test:persistence && npm run test:webgl && npm run test:library && npm run build && npm run validate:alpha8",
     "validate:alpha8": "node scripts/validate-alpha8.mjs"
   },
   "dependencies": {

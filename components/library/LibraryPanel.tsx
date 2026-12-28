@@ -7,7 +7,8 @@ import { createHostedOpeningEntity, isHostedOpening } from "@/core/cad/openings"
 import { CONSTRUCTION_CATALOG, CONSTRUCTION_CATEGORIES, type ConstructionCategory } from "@/data/constructions/catalog";
 import { PLANT_CATALOG } from "@/data/plants/catalog";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
-import { OBJECT_CATALOG, OBJECT_CATEGORIES, type ObjectCategory } from "@/data/objects/catalog";
+import { OBJECT_CATALOG, OBJECT_CATEGORIES, type ObjectCategory, type ObjectScope } from "@/data/objects/catalog";
+import { filterObjects, matchesSearch, objectScopes, OBJECT_SCOPES, type ObjectSort } from "@/data/objects/search";
 import { useProjectStore } from "@/stores/projectStore";
 import type { BimProperties, CadEntity, LightRequirement, MaterialDefinition, PlantDefinition } from "@/types/domain";
 
@@ -44,12 +45,15 @@ function constructionQuantity(unit: BimProperties["unit"], size: [number, number
   return 1;
 }
 
-export function LibraryPanel({ workspace = false, initialTab = "objects" }: { workspace?: boolean; initialTab?: LibraryTab }) {
+export function LibraryPanel({ workspace = false, initialTab = "objects", initialScope = "Alle" }: { workspace?: boolean; initialTab?: LibraryTab; initialScope?: ObjectScope | "Alle" }) {
   const store = useProjectStore();
   const { entities, selectedIds, addEntityWithBim, updateEntity, isHydrated } = store;
   const [tab, setTab] = useState<LibraryTab>(initialTab);
   const [query, setQuery] = useState("");
   const [objectCategory, setObjectCategory] = useState<"Alle" | ObjectCategory>("Alle");
+  const [objectScope, setObjectScope] = useState<"Alle" | ObjectScope>(initialScope);
+  const [objectSort, setObjectSort] = useState<ObjectSort>("catalog");
+  const [objectView, setObjectView] = useState<"grid" | "list">("grid");
   const [constructionCategory, setConstructionCategory] = useState<"Alle" | ConstructionCategory>("Alle");
   const [plantCategory, setPlantCategory] = useState<"Alle" | PlantCategory>("Alle");
   const [plantLight, setPlantLight] = useState<"Alle" | LightRequirement>("Alle");
@@ -58,30 +62,27 @@ export function LibraryPanel({ workspace = false, initialTab = "objects" }: { wo
   const [lastAction, setLastAction] = useState("");
 
   const term = query.trim().toLowerCase();
-  const filteredObjects = useMemo(() => OBJECT_CATALOG.filter(item => {
-    const matchesCategory = objectCategory === "Alle" || item.category === objectCategory;
-    const haystack = `${item.name} ${item.category} ${item.classification} ${item.keywords.join(" ")}`.toLowerCase();
-    return matchesCategory && (!term || haystack.includes(term));
-  }), [objectCategory, term]);
+  const filteredObjects = useMemo(() => filterObjects(objectScope, objectCategory, term, objectSort), [objectScope, objectCategory, term, objectSort]);
+  const scopeCategories = OBJECT_CATEGORIES.filter(category => OBJECT_CATALOG.some(item => item.category === category && (objectScope === "Alle" || objectScopes(item).includes(objectScope))));
 
   const filteredConstructions = useMemo(() => CONSTRUCTION_CATALOG.filter(item => {
     const matchesCategory = constructionCategory === "Alle" || item.category === constructionCategory;
     const layerText = item.layers.map(layer => `${layer.name} ${layer.specification}`).join(" ");
     const haystack = `${item.name} ${item.category} ${item.classification} ${item.keywords.join(" ")} ${layerText}`.toLowerCase();
-    return matchesCategory && (!term || haystack.includes(term));
+    return matchesCategory && matchesSearch(term, haystack);
   }), [constructionCategory, term]);
 
   const filteredPlants = useMemo(() => PLANT_CATALOG.filter(item => {
     const matchesCategory = plantCategory === "Alle" || item.category === plantCategory;
     const matchesLight = plantLight === "Alle" || item.light === plantLight;
     const haystack = `${item.commonName} ${item.botanicalName} ${item.usage?.join(" ") ?? ""} ${item.siteNote ?? ""}`.toLowerCase();
-    return matchesCategory && matchesLight && (!nativeOnly || item.native) && (!term || haystack.includes(term));
+    return matchesCategory && matchesLight && (!nativeOnly || item.native) && matchesSearch(term, haystack);
   }), [nativeOnly, plantCategory, plantLight, term]);
 
   const filteredMaterials = useMemo(() => MATERIAL_CATALOG.filter(item => {
     const matchesCategory = materialCategory === "Alle" || item.category === materialCategory;
     const haystack = `${item.name} ${item.category} ${item.specification ?? ""} ${item.technicalNote ?? ""}`.toLowerCase();
-    return matchesCategory && (!term || haystack.includes(term));
+    return matchesCategory && matchesSearch(term, haystack);
   }), [materialCategory, term]);
 
   if (!workspace) {
@@ -101,7 +102,10 @@ export function LibraryPanel({ workspace = false, initialTab = "objects" }: { wo
         <div className="libraryLauncherLinks">
           <Link className="libraryLauncherPrimary" href="/library?tab=plants">🌿 Pflanzendatenbank öffnen</Link>
           <Link href="/library?tab=constructions">▥ Mauern, Beläge & Böden</Link>
-          <Link href="/library?tab=objects">▣ Objektdatenbank</Link>
+          <Link href="/library?tab=objects">▣ Objektdatenbank – alle Bereiche</Link>
+          <Link href="/library?tab=objects&scope=exterior">Außengestaltung</Link>
+          <Link href="/library?tab=objects&scope=interior">Innengestaltung</Link>
+          <Link href="/library?tab=objects&scope=architecture">Gebäude & Architektur</Link>
           <Link href="/library?tab=materials">◈ Materialdatenbank</Link>
         </div>
         <small>Hinzufügen erfolgt dort über eine eindeutige Schaltfläche. Danach mit „Zurück zum Studio“ weiterarbeiten.</small>
@@ -188,7 +192,8 @@ export function LibraryPanel({ workspace = false, initialTab = "objects" }: { wo
       custom: {
         objectDefinitionId: definition.id,
         objectType: definition.objectType,
-        priceBasis: "editierbarer Planungsrichtwert netto",
+        priceBasis: definition.estimateMissing ? "Preis und CO₂ noch zu erfassen" : "editierbarer Planungsrichtwert netto",
+        ...(definition.estimateMissing ? { estimateMissing: true } : {}),
         ...(definition.hostRequired && hostWall ? { hostWallId: hostWall.id, hostWallName: hostWall.name, sillHeight: definition.sillHeight ?? 0 } : {})
       }
     }, definition.hostRequired && hostWall ? `${definition.name} in ${hostWall.name} eingesetzt` : `${definition.name} aus Objektdatenbank platziert`);
@@ -346,21 +351,27 @@ export function LibraryPanel({ workspace = false, initialTab = "objects" }: { wo
 
       {tab === "objects" && (
         <>
-          <div className="libraryFilters">
-            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Objekt suchen …" aria-label="Objekt suchen" />
+          <div className="libraryScopes" aria-label="Planungsbereich">
+            {(["Alle", ...OBJECT_SCOPES] as const).map(scope => <button key={scope} type="button" aria-pressed={objectScope === scope} onClick={() => { setObjectScope(scope); setObjectCategory("Alle"); }}><strong>{scope === "Alle" ? "Alle Objekte" : scope}</strong><span>{OBJECT_CATALOG.filter(item => scope === "Alle" || objectScopes(item).includes(scope)).length}</span></button>)}
+          </div>
+          <div className="libraryFilters objectFilters">
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="z. B. Holz Tisch, Küche, Statik …" aria-label="Objekt suchen" />
             <select value={objectCategory} onChange={event => setObjectCategory(event.target.value as "Alle" | ObjectCategory)} aria-label="Objektkategorie">
               <option value="Alle">Alle Kategorien</option>
-              {OBJECT_CATEGORIES.map(item => <option key={item} value={item}>{item}</option>)}
+              {scopeCategories.map(item => <option key={item} value={item}>{item}</option>)}
             </select>
+            <select value={objectSort} onChange={event => setObjectSort(event.target.value as ObjectSort)} aria-label="Sortieren"><option value="catalog">Katalogreihenfolge</option><option value="name">Name A–Z</option><option value="category">Kategorie A–Z</option></select>
+            <button type="button" onClick={() => { setQuery(""); setObjectScope("Alle"); setObjectCategory("Alle"); setObjectSort("catalog"); }}>Filter zurücksetzen</button>
           </div>
-          <p className="panelHint">Maßstäbliche Ausstattung und Bauteile mit editierbaren BIM-Kennwerten.</p>
-          <div className="libraryGrid objectGrid">
+          <div className="libraryResults"><span aria-live="polite">{filteredObjects.length} von {OBJECT_CATALOG.length} Objekten</span><div><button type="button" aria-pressed={objectView === "grid"} onClick={() => setObjectView("grid")}>Kacheln</button><button type="button" aria-pressed={objectView === "list"} onClick={() => setObjectView("list")}>Liste</button></div></div>
+          <p className="panelHint">Maßstäbliche Planungsobjekte. Neue Modelle ohne bestätigte Kosten- oder CO₂-Daten sind entsprechend gekennzeichnet.</p>
+          <div className={`libraryGrid objectGrid${objectView === "list" ? " objectList" : ""}`}>
             {filteredObjects.map(item => (
               <button type="button" className="libraryItem objectLibraryItem" key={item.id} onClick={() => addObject(item.id)} disabled={!isHydrated} aria-label={`${item.name} zum Projekt hinzufügen`}>
                 <span className="objectThumb">{item.icon}</span>
                 <strong>{item.name}</strong>
                 <small>{item.category} · {item.width} × {item.depth} × {item.height} m</small>
-                <em>{item.unitPrice.toLocaleString("de-DE")} € · {item.classification}</em>
+                <em>{item.estimateMissing ? "Preis / CO₂ offen" : `${item.unitPrice.toLocaleString("de-DE")} €`} · {item.classification}</em>
                 <span className="libraryCardAction">{item.hostRequired ? "＋ In gewählte Wand einsetzen" : "＋ Zum Projekt hinzufügen"}</span>
               </button>
             ))}
