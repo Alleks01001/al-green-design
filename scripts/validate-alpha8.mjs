@@ -143,6 +143,7 @@ async function run() {
 
   const endpointChecks = [
     [studioResponse.status === 200, "Studio liefert nicht HTTP 200"],
+    [studio.includes('aria-label="Planungsmodule"') && studio.includes("Statik &amp; Tragwerk") && studio.includes("Objektdatenbank"), "Direkte Modulnavigation fehlt"],
     [studio.includes("Türen, Fenster &amp; Öffnungen") || studio.includes("Türen, Fenster & Öffnungen"), "Architekturpanel fehlt im Studio"],
     [studio.includes("Wand/Mauer"), "Wandwerkzeug fehlt im Studio"],
     [studio.includes("Position auf der Wand"), "Wandposition fehlt im Architekturpanel"],
