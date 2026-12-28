@@ -5,9 +5,10 @@ import * as THREE from "three";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { useProjectStore } from "@/stores/projectStore";
 import { elevationAt } from "@/engines/terrain/terrainEngine";
-import { definitionForEntity, growthFactor } from "@/engines/plants/plantIntelligence";
 import { hostedOpeningsForSegment } from "@/core/cad/openings";
-import type { CadEntity, PlantDefinition, Vec2 } from "@/types/domain";
+import { addDetailedObject } from "./detailedObjects";
+import { addDetailedPlant } from "./detailedPlants";
+import type { CadEntity, Vec2 } from "@/types/domain";
 
 function materialDefinition(entity: CadEntity) {
   return MATERIAL_CATALOG.find(item => item.id === entity.materialId);
@@ -176,6 +177,13 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
   root.position.set(entity.position.x, y, entity.position.y);
   root.rotation.y = THREE.MathUtils.degToRad(architectureOpening ? -entity.rotation : entity.rotation);
 
+  if (!architectureOpening && addDetailedObject(root, entity, material, selected)) {
+    dark.dispose();
+    lightMaterial.dispose();
+    group.add(root);
+    return true;
+  }
+
   const box = (w: number, h: number, d: number, x = 0, py = h / 2, z = 0, use = material) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(.03, w), Math.max(.03, h), Math.max(.03, d)), use);
     mesh.position.set(x, py, z);
@@ -221,24 +229,12 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
     return true;
   }
 
-  if (["bench", "sofa", "chair", "lounger"].includes(objectType)) {
-    box(entity.width, Math.max(.12, entity.height * .16), entity.depth, 0, entity.height * .48);
-    box(entity.width, Math.max(.12, entity.height * .48), Math.max(.08, entity.depth * .12), 0, entity.height * .72, entity.depth * .42);
-    for (const x of [-entity.width * .38, entity.width * .38]) for (const z of [-entity.depth * .3, entity.depth * .3]) box(.09, entity.height * .45, .09, x, entity.height * .23, z, dark);
-  } else if (objectType === "table" || objectType === "outdoor-kitchen" || objectType === "grill") {
+  if (objectType === "outdoor-kitchen" || objectType === "grill") {
     box(entity.width, Math.max(.08, entity.height * .12), entity.depth, 0, entity.height * .82);
     for (const x of [-entity.width * .4, entity.width * .4]) for (const z of [-entity.depth * .35, entity.depth * .35]) box(.09, entity.height * .76, .09, x, entity.height * .38, z, dark);
-    if (objectType !== "table") box(entity.width * .75, entity.height * .45, entity.depth * .75, 0, entity.height * .48, 0, dark);
-  } else if (["pergola", "carport", "pavilion"].includes(objectType)) {
-    for (const x of [-entity.width * .45, entity.width * .45]) for (const z of [-entity.depth * .45, entity.depth * .45]) box(.14, entity.height, .14, x, entity.height / 2, z);
-    box(entity.width, .14, entity.depth, 0, entity.height - .07);
-    if (objectType === "pergola") for (let index = -4; index <= 4; index += 1) box(.08, .09, entity.depth, index * entity.width / 9, entity.height + .03, 0, dark);
-  } else if (objectType === "stairs" || objectType === "ramp") {
-    const steps = objectType === "stairs" ? 5 : 1;
-    for (let index = 0; index < steps; index += 1) {
-      const t = (index + 1) / steps;
-      box(entity.width, entity.height * t, entity.depth / steps, 0, entity.height * t / 2, -entity.depth / 2 + (index + .5) * entity.depth / steps);
-    }
+    box(entity.width * .75, entity.height * .45, entity.depth * .75, 0, entity.height * .48, 0, dark);
+  } else if (objectType === "ramp") {
+    box(entity.width, entity.height, entity.depth);
   } else if (["bollard-light", "path-light", "pole-light", "ground-spot", "wall-light"].includes(objectType)) {
     const poleHeight = objectType === "ground-spot" ? .05 : Math.max(.18, entity.height * .82);
     cylinder(Math.max(.04, entity.width * .28), poleHeight, 0, poleHeight / 2, 0, dark);
@@ -266,122 +262,20 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
     rock.position.y = entity.height * .45;
     rock.rotation.set(.15, .4, -.08);
     root.add(rock);
-  } else if (["pool", "pond", "water-basin"].includes(objectType)) {
-    const water = new THREE.Mesh(new THREE.BoxGeometry(entity.width * .94, .08, entity.depth * .94), new THREE.MeshStandardMaterial({ color: "#4ba7c7", transparent: true, opacity: .72, roughness: .12 }));
-    water.position.y = .08;
-    root.add(water);
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(entity.width, .12, entity.depth), material);
-    rim.position.y = .03;
-    root.add(rim);
-    const cutout = new THREE.Mesh(new THREE.BoxGeometry(entity.width * .91, .13, entity.depth * .91), new THREE.MeshStandardMaterial({ color: "#4ba7c7", transparent: true, opacity: .9 }));
-    cutout.position.y = .09;
-    root.add(cutout);
   } else if (["sunshade"].includes(objectType)) {
     cylinder(.05, entity.height, 0, entity.height / 2, 0, dark);
     const canopy = new THREE.Mesh(new THREE.ConeGeometry(entity.width / 2, .35, 32), material);
     canopy.position.y = entity.height;
     root.add(canopy);
   } else {
+    material.dispose();
+    dark.dispose();
+    lightMaterial.dispose();
     return false;
   }
 
   group.add(root);
   return true;
-}
-
-function addPlantModel(group: THREE.Group, entity: CadEntity, terrainY: number, years: number, selected: boolean) {
-  const definition = definitionForEntity(entity);
-  const factor = growthFactor(definition, years);
-  const renderWidth = Math.max(.25, entity.width * factor);
-  const renderHeight = Math.max(.24, entity.height * factor);
-  const category: PlantDefinition["category"] = definition?.category ?? (entity.height > 2.5 ? "tree" : "shrub");
-  const leafColor = selected ? "#68a25d" : definition?.evergreen ? "#315f43" : category === "grass" ? "#78905d" : "#477848";
-  const leafMaterial = new THREE.MeshStandardMaterial({ color: leafColor, roughness: .98, metalness: 0 });
-  const trunkMaterial = new THREE.MeshStandardMaterial({ color: "#684333", roughness: .96, metalness: 0 });
-  const flowerMaterial = new THREE.MeshStandardMaterial({ color: entity.fillColor ?? definition?.flowerColor ?? "#d8b3c3", roughness: .84, metalness: 0 });
-  group.position.set(entity.position.x, terrainY, entity.position.y);
-  group.rotation.y = THREE.MathUtils.degToRad(entity.rotation);
-
-  const addMesh = (mesh: THREE.Mesh) => {
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    return mesh;
-  };
-
-  if (category === "tree") {
-    const trunkHeight = Math.max(.4, renderHeight * .48);
-    const trunk = addMesh(new THREE.Mesh(
-      new THREE.CylinderGeometry(Math.max(.045, renderWidth * .055), Math.max(.07, renderWidth * .085), trunkHeight, 10),
-      trunkMaterial
-    ));
-    trunk.position.y = trunkHeight / 2;
-    if (definition?.evergreen) {
-      const crown = addMesh(new THREE.Mesh(new THREE.ConeGeometry(renderWidth * .48, Math.max(.45, renderHeight * .68), 20), leafMaterial));
-      crown.position.y = trunkHeight + renderHeight * .28;
-    } else {
-      const crownRadius = Math.max(.18, renderWidth * .34);
-      const clusters = [
-        { x: 0, y: trunkHeight + renderHeight * .25, z: 0, scale: 1.15 },
-        { x: -renderWidth * .2, y: trunkHeight + renderHeight * .16, z: renderWidth * .08, scale: .82 },
-        { x: renderWidth * .2, y: trunkHeight + renderHeight * .18, z: -renderWidth * .09, scale: .86 }
-      ];
-      for (const cluster of clusters) {
-        const crown = addMesh(new THREE.Mesh(new THREE.IcosahedronGeometry(crownRadius * cluster.scale, 2), leafMaterial));
-        crown.position.set(cluster.x, cluster.y, cluster.z);
-        crown.scale.y = Math.max(.82, renderHeight / Math.max(renderWidth, .1) * .32);
-      }
-    }
-    if ((definition?.bloomMonths.length ?? 0) > 0) {
-      for (let index = 0; index < 7; index += 1) {
-        const angle = index / 7 * Math.PI * 2;
-        const blossom = addMesh(new THREE.Mesh(new THREE.SphereGeometry(Math.max(.025, renderWidth * .035), 10, 8), flowerMaterial));
-        blossom.position.set(Math.cos(angle) * renderWidth * .3, trunkHeight + renderHeight * (.18 + (index % 3) * .06), Math.sin(angle) * renderWidth * .3);
-      }
-    }
-    return;
-  }
-
-  if (category === "shrub" || category === "hedge") {
-    const clusterCount = category === "hedge" ? 5 : 4;
-    for (let index = 0; index < clusterCount; index += 1) {
-      const angle = index / clusterCount * Math.PI * 2;
-      const radius = index === 0 ? 0 : renderWidth * .2;
-      const crown = addMesh(new THREE.Mesh(new THREE.IcosahedronGeometry(Math.max(.14, renderWidth * (index === 0 ? .34 : .26)), 2), leafMaterial));
-      crown.position.set(Math.cos(angle) * radius, renderHeight * (index === 0 ? .48 : .38), Math.sin(angle) * radius);
-      crown.scale.y = Math.max(.7, renderHeight / Math.max(renderWidth, .1) * .62);
-    }
-    for (let index = 0; index < 5; index += 1) {
-      const angle = index / 5 * Math.PI * 2 + .35;
-      const blossom = addMesh(new THREE.Mesh(new THREE.SphereGeometry(Math.max(.025, renderWidth * .045), 10, 8), flowerMaterial));
-      blossom.position.set(Math.cos(angle) * renderWidth * .26, renderHeight * .65, Math.sin(angle) * renderWidth * .26);
-    }
-    return;
-  }
-
-  if (category === "grass") {
-    const bladeCount = 13;
-    for (let index = 0; index < bladeCount; index += 1) {
-      const angle = index / bladeCount * Math.PI * 2;
-      const bladeHeight = renderHeight * (.68 + (index % 4) * .08);
-      const blade = addMesh(new THREE.Mesh(new THREE.ConeGeometry(Math.max(.015, renderWidth * .018), bladeHeight, 5), leafMaterial));
-      blade.position.set(Math.cos(angle) * renderWidth * (index % 3) * .055, bladeHeight / 2, Math.sin(angle) * renderWidth * (index % 3) * .055);
-      blade.rotation.z = Math.cos(angle) * .14;
-      blade.rotation.x = Math.sin(angle) * .14;
-    }
-    return;
-  }
-
-  const stemCount = 9;
-  for (let index = 0; index < stemCount; index += 1) {
-    const angle = index / stemCount * Math.PI * 2;
-    const radius = index === 0 ? 0 : renderWidth * .25;
-    const stemHeight = renderHeight * (.62 + (index % 3) * .12);
-    const stem = addMesh(new THREE.Mesh(new THREE.CylinderGeometry(.012, .018, stemHeight, 6), leafMaterial));
-    stem.position.set(Math.cos(angle) * radius, stemHeight / 2, Math.sin(angle) * radius);
-    const flower = addMesh(new THREE.Mesh(new THREE.SphereGeometry(Math.max(.035, renderWidth * .065), 12, 9), flowerMaterial));
-    flower.position.set(stem.position.x, stemHeight, stem.position.z);
-  }
 }
 
 export function ThreeViewport() {
@@ -493,7 +387,7 @@ export function ThreeViewport() {
       };
 
       if (entity.kind === "plant") {
-        addPlantModel(entityGroup, entity, baseY, plantingSettings.growthYears, selected);
+        addDetailedPlant(entityGroup, entity, baseY, plantingSettings.growthYears, selected, renderSettings.quality);
         finishEntity();
         continue;
       }
@@ -672,6 +566,7 @@ export function ThreeViewport() {
       cancelAnimationFrame(frame);
       scene.traverse(object => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points) {
+          if (object instanceof THREE.InstancedMesh) object.dispose();
           object.geometry.dispose();
           if (Array.isArray(object.material)) object.material.forEach(materialItem => materialItem.dispose());
           else object.material.dispose();

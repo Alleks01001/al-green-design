@@ -1,4 +1,5 @@
 import type { BimUnit, CadShape, EntityKind, Id } from "@/types/domain";
+import { EXTENDED_OBJECT_CATALOG } from "./extendedCatalog";
 
 export type ObjectCategory =
   | "Sitzmöbel"
@@ -8,7 +9,10 @@ export type ObjectCategory =
   | "Freizeit"
   | "Ausstattung"
   | "Architektur"
-  | "Öffnungen";
+  | "Öffnungen" | "Wohnen" | "Schlafen" | "Küche" | "Bad" | "Büro"
+  | "Gebäude" | "Tragwerk" | "Dach & Fassade";
+
+export type ObjectScope = "Außenraum" | "Innenraum" | "Gebäude & Architektur";
 
 export type ObjectDefinition = {
   id: Id;
@@ -32,6 +36,8 @@ export type ObjectDefinition = {
   color?: string;
   hostRequired?: boolean;
   sillHeight?: number;
+  scope?: ObjectScope;
+  estimateMissing?: boolean;
 };
 
 function item(
@@ -147,7 +153,8 @@ export const OBJECT_CATALOG: ObjectDefinition[] = [
   item("obj-balcony", "Balkon", "Architektur", "▱", "building", "rectangle", [3.5, 1.8, .2], "mat-concrete", "layer-building", "AGD-21.20", 9200, "balcony", ["balkon", "haus", "terrasse"], 480),
   item("obj-railing", "Geländer 3 m", "Architektur", "╫", "wall", "line", [3, .1, 1.05], "mat-anthracite-metal", "layer-building", "AGD-21.30", 960, "railing", ["geländer", "absturz", "metall"], 58, "mehrjährig", "m"),
   item("obj-column", "Stütze", "Architektur", "▮", "building", "rectangle", [.3, .3, 2.8], "mat-concrete", "layer-building", "AGD-21.40", 620, "column", ["stütze", "säule", "tragwerk"], 75),
-  item("obj-glass-wall", "Glaswand 2 m", "Architektur", "▥", "wall", "line", [2, .08, 1.8], "mat-glass", "layer-building", "AGD-21.50", 1500, "glass-wall", ["glas", "wand", "windschutz"], 52, "mehrjährig", "m")
+  item("obj-glass-wall", "Glaswand 2 m", "Architektur", "▥", "wall", "line", [2, .08, 1.8], "mat-glass", "layer-building", "AGD-21.50", 1500, "glass-wall", ["glas", "wand", "windschutz"], 52, "mehrjährig", "m"),
+  ...EXTENDED_OBJECT_CATALOG
 ];
 
 export const OBJECT_CATEGORIES: ObjectCategory[] = [
@@ -158,7 +165,7 @@ export const OBJECT_CATEGORIES: ObjectCategory[] = [
   "Freizeit",
   "Ausstattung",
   "Architektur",
-  "Öffnungen"
+  "Öffnungen", "Wohnen", "Schlafen", "Küche", "Bad", "Büro", "Gebäude", "Tragwerk", "Dach & Fassade"
 ];
 
 export const ARCHITECTURE_OPENING_CATALOG = OBJECT_CATALOG.filter(item => item.hostRequired);
