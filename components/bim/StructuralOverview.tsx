@@ -6,7 +6,7 @@ import { isStructuralCandidate, uniformBeamForces } from "@/core/platform/prelim
 import { polylineLength } from "@/core/cad/geometry";
 import type { CadEntity } from "@/types/domain";
 
-export function StructuralOverview({ entity }: { entity?: CadEntity }) {
+export function StructuralOverview({ entity, emptyMessage = "Gebäude, Wand oder Tragwerk im Plan auswählen." }: { entity?: CadEntity; emptyMessage?: string }) {
   const [span,setSpan]=useState("");
   const [load,setLoad]=useState("");
   const candidate=entity && isStructuralCandidate(entity);
@@ -17,7 +17,7 @@ export function StructuralOverview({ entity }: { entity?: CadEntity }) {
   const number=(v:number)=>v.toLocaleString("de-AT",{maximumFractionDigits:3});
   return <section className="inspectorSection structuralOverview">
     <div className="sectionHeading"><div><span className="eyebrow">VORBEMESSUNG</span><h2>Statik & Tragwerk</h2></div></div>
-    {!candidate ? <p className="muted">Gebäude, Wand oder Tragwerk im Plan auswählen.</p> : <>
+    {!candidate ? <p className="muted">{emptyMessage}</p> : <>
       <strong>{entity.name}</strong>
       <div className="metricGrid">
         <div><span>Modelllänge</span><strong>{number(length ?? 0)} m</strong></div>

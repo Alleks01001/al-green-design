@@ -376,3 +376,30 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .libraryWorkspace .objectList .libraryItem strong,.libraryWorkspace .objectList .libraryItem small,.libraryWorkspace .objectList .libraryItem em{margin-top:0}
 @media(max-width:900px){.libraryWorkspace .libraryFilters.objectFilters{grid-template-columns:1fr 1fr}}
 @media(max-width:520px){.libraryWorkspace .libraryFilters.objectFilters{grid-template-columns:1fr}.libraryWorkspace .libraryFilters input,.libraryWorkspace .libraryFilters select{font-size:16px}}
+
+/* Direct planning module: full-screen statics without unmounting the CAD editor. */
+.studioModules{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.studioModuleCurrent{font-size:12px;font-weight:800;color:#f3d2bd;padding:8px 4px}
+.studioModules button,.studioModules a{min-height:44px;font-weight:800;font-size:12px;padding:8px 14px}
+.studioModules a{display:inline-flex;align-items:center;border:1px solid #813347;border-radius:9px;color:#f8e9e5;background:linear-gradient(#541022,#300713);text-decoration:none}
+.studioModules a:hover{border-color:#d49979}
+.structuralWorkspace{width:min(1200px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;border:1px solid #d9c6ca;border-radius:20px;padding:24px;color:var(--text);background:var(--panel)}
+.structuralWorkspace::backdrop{background:rgba(33,3,10,.82)}
+.structuralWorkspaceHeader{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.structuralWorkspaceHeader h1{margin:4px 0;color:#5d1022;font-size:clamp(22px,3vw,32px)}
+.structuralWorkspaceHeader p{margin:6px 0;color:var(--muted)}
+.structuralWorkspaceHeader button,.structuralCandidates button{min-height:44px;border:1px solid #cdaeb6;border-radius:9px;padding:12px;background:#fff;color:#681b2e;font-weight:700}
+.structuralWorkspaceGrid{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,1.8fr);gap:18px;margin-top:18px}
+.structuralCandidates,.structuralWorkspaceDetails{min-width:0;border:1px solid #d9c6ca;border-radius:14px;padding:18px;background:#fff}
+.structuralCandidates h2,.structuralWorkspaceDetails h2{color:#5d1022;font-size:18px;margin:0 0 12px}
+.structuralCandidates p,.structuralWorkspaceDetails p{font-size:14px;line-height:1.5}
+.structuralCandidates .compactField,.structuralWorkspaceDetails .compactField{font-size:14px}
+.structuralCandidates input,.structuralWorkspaceDetails input{font-size:16px;min-height:44px}
+.structuralCandidates ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.structuralCandidates button{display:grid;text-align:left;width:100%;gap:4px;overflow-wrap:anywhere}
+.structuralCandidates button span{font-size:12px;font-weight:400}
+.structuralCandidates button[aria-pressed=true]{background:#6c2639;color:#fff;border-color:#6c2639}
+.structuralWorkspaceDetails .structuralOverview{padding:0;border:0}
+.structuralWorkspaceDetails .metricGrid span{font-size:12px}.structuralWorkspaceDetails .metricGrid strong{font-size:18px}
+.structuralWorkspaceDetails .structuralDiagram{max-width:640px}
+@media(max-width:760px){.structuralWorkspace{width:100%;max-height:100dvh;height:100dvh;margin:0;padding:16px;border:0;border-radius:0}.structuralWorkspaceHeader{flex-direction:column;gap:8px}.structuralWorkspaceGrid{grid-template-columns:1fr}.structuralCandidates,.structuralWorkspaceDetails{padding:12px}}

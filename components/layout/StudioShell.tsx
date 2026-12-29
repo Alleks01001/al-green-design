@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import Link from "next/link";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { CadCanvas } from "@/components/cad/CadCanvas";
 import { DetailToolsPanel } from "@/components/cad/DetailToolsPanel";
@@ -15,6 +16,7 @@ import { GardenAI } from "@/components/ai/GardenAI";
 import { GardenDesignerPanel } from "@/components/ai/GardenDesignerPanel";
 import { LibraryPanel } from "@/components/library/LibraryPanel";
 import { BimInspector } from "@/components/bim/BimInspector";
+import { StructuralWorkspace } from "@/components/bim/StructuralWorkspace";
 import { TerrainPanel } from "@/components/terrain/TerrainPanel";
 import { PlantIntelligencePanel } from "@/components/plants/PlantIntelligencePanel";
 import { FoundationPanel } from "@/components/system/FoundationPanel";
@@ -81,6 +83,7 @@ export function StudioShell() {
   } = store;
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [structuralOpen, setStructuralOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("Neues Gartenprojekt");
   const [newProjectWidth, setNewProjectWidth] = useState(20);
@@ -198,6 +201,11 @@ export function StudioShell() {
       <header className="topbar">
         <BrandLogo />
         <div className="topbarMain">
+          <nav className="studioModules" aria-label="Planungsmodule">
+            <span className="studioModuleCurrent" aria-current="page">CAD-Editor</span>
+            <Link href="/library?tab=objects">Objektdatenbank</Link>
+            <button type="button" aria-haspopup="dialog" disabled={!store.isHydrated} onClick={() => setStructuralOpen(true)}>Statik &amp; Tragwerk</button>
+          </nav>
           <div className="topActions" aria-label="CAD-Werkzeuge">
             {tools.map(tool => (
               <button
@@ -279,6 +287,7 @@ export function StudioShell() {
         </div>
         <BimInspector />
       </section>
+      {structuralOpen && <StructuralWorkspace onClose={() => setStructuralOpen(false)} />}
     </main>
   );
 }
