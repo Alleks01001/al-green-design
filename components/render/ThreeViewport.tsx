@@ -364,9 +364,11 @@ export function ThreeViewport() {
       terrainMesh.castShadow = true;
       group.add(terrainMesh);
 
-      const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), new THREE.LineBasicMaterial({ color: "#36533b", transparent: true, opacity: 0.16 }));
-      wire.position.y = 0.006;
-      group.add(wire);
+      if (renderSettings.gridVisible3d) {
+        const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), new THREE.LineBasicMaterial({ color: "#36533b", transparent: true, opacity: 0.16 }));
+        wire.position.y = 0.006;
+        group.add(wire);
+      }
     }
 
     for (const entity of entities.filter(item => item.visible && layerMap.get(item.layerId)?.visible !== false)) {
@@ -564,12 +566,20 @@ export function ThreeViewport() {
       renderer.domElement.removeEventListener("wheel", wheel);
       window.removeEventListener("algreen:export-render", exportRender);
       cancelAnimationFrame(frame);
+      const disposedMaterials=new Set<THREE.Material>();
+      const disposedTextures=new Set<THREE.Texture>();
       scene.traverse(object => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points) {
           if (object instanceof THREE.InstancedMesh) object.dispose();
           object.geometry.dispose();
-          if (Array.isArray(object.material)) object.material.forEach(materialItem => materialItem.dispose());
-          else object.material.dispose();
+          for(const material of Array.isArray(object.material)?object.material:[object.material]) {
+            if(disposedMaterials.has(material))continue;
+            disposedMaterials.add(material);
+            if(material instanceof THREE.MeshStandardMaterial)for(const texture of [material.map,material.bumpMap]) {
+              if(texture&&!disposedTextures.has(texture)){disposedTextures.add(texture);texture.dispose();}
+            }
+            material.dispose();
+          }
         }
       });
       renderer.dispose();
