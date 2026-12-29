@@ -56,6 +56,36 @@ assert.ok(pergola.children.length>=16,"Open pergola contains posts, beams and se
 const pool=model(OBJECT_CATALOG.find(x=>x.id==="obj-pool-round"));
 assert.ok(pool.children.some(x=>x.geometry.type==="RingGeometry"),"Round pool must have a round rim");
 
+// Houses are batched, with real wall reveals and metre-scaled surface maps.
+for(const id of ["obj-architecture-house-gable","obj-architecture-house-flat","obj-architecture-garage","obj-architecture-garden-shed","obj-garden-shed"]){
+  const item=OBJECT_CATALOG.find(x=>x.id===id),g=model(item);
+  const facade=g.getObjectByName("building:facade"),roof=g.getObjectByName("building:roof");
+  assert.ok(facade&&roof&&g.getObjectByName("building:glazing")&&g.getObjectByName("building:frame"),id+" architectural materials");
+  assert.ok(g.children.length<=7,id+" bounded draw calls");
+  for(const mesh of g.children){
+    assert.ok(mesh.geometry.attributes.uv&&mesh.geometry.attributes.normal);
+    assert.ok([...mesh.geometry.attributes.position.array,...mesh.geometry.attributes.normal.array,...mesh.geometry.attributes.uv.array].every(Number.isFinite));
+    if(mesh.material.map)assert.equal(mesh.material.map.wrapS,THREE.RepeatWrapping);
+  }
+  assert.ok(facade.material.map&&facade.material.bumpMap&&roof.material.bumpMap);
+  assert.ok(new Set(facade.material.bumpMap.image.data).size>10,"Surface relief varies");
+  const bounds=new THREE.Box3().setFromObject(g),size=bounds.getSize(new THREE.Vector3());
+  assert.ok(Math.abs(size.x-item.width)<.001&&Math.abs(size.y-item.height)<.001&&Math.abs(size.z-item.depth)<.001,id+" exact nominal envelope "+size.toArray());
+  // Every ray from above hits a real roof plane, not a missing back-face.
+  g.updateMatrixWorld(true);
+  for(const x of [-item.width*.25,item.width*.25])assert.ok(new THREE.Raycaster(new THREE.Vector3(x,item.height+1,0),new THREE.Vector3(0,-1,0)).intersectObject(roof).length>0,id+" roof outward faces");
+  if(id==="obj-architecture-house-gable"){
+    const margin=Math.min(.26,item.width*.035,item.depth*.035),aw=item.width-2*margin,eave=item.height*.72;
+    for(const y of [eave*.5*.53,eave*.5*1.53]){
+      const ray=new THREE.Raycaster(new THREE.Vector3(-aw*.30+.2,y,-item.depth),new THREE.Vector3(0,0,1));
+      const glazing=ray.intersectObject(g.getObjectByName("building:glazing"));
+      assert.ok(glazing.length>0,"Both storeys must have actual glazing");
+      const walls=ray.intersectObject(facade);
+      assert.ok(!walls.length||walls[0].distance>glazing[0].distance,"Wall must not cover recessed glazing");
+    }
+  }
+}
+
 for(const definition of PLANT_CATALOG){
   const entity={id:definition.id,kind:"plant",name:definition.commonName,shape:"circle",position:{x:2,y:3},rotation:17,width:definition.matureWidth,depth:definition.matureWidth,height:definition.matureHeight,metadata:{plantDefinitionId:definition.id}};
   const groups=["preview","high","ultra"].map(q=>{const g=new THREE.Group();addDetailedPlant(g,entity,.5,12,false,q);return g;});
