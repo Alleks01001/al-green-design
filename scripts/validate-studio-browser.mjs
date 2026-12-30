@@ -72,16 +72,58 @@ async function exercise(browser, url, touch) {
     assert.equal(levels.length, 2);
     assert.equal(levels[1].elevationOffset, levels[0].height);
     assert.equal(levels[0].metadata.massingRoof, false);
+    const section = toolbar.getByRole("combobox", {name:"Geschossansicht"});
+    await section.selectOption("0");
+    await point(.5,.5);
+    assert.deepEqual((await model()).selectedIds, [levels[0].id], "EG is pickable below the hidden upper floor");
+    await section.selectOption(String(levels[1].elevationOffset));
+    await point(.5,.5);
+    assert.deepEqual((await model()).selectedIds, [levels[1].id], "OG is pickable");
+    await use("Innenwand");
+    await point(.46,.43);
+    await point(.54,.43);
+    const partition = (await model()).entities.at(-1);
+    assert.equal(partition.name,"Innenwand");
+    assert.equal(partition.elevationOffset, levels[1].elevationOffset + .25);
+    assert.equal(partition.height,levels[1].height - .5);
+    await use("Zeichnen beenden");
+    const furniture = toolbar.getByRole("combobox",{name:"Innenraum und Garten"});
+    await furniture.selectOption("object:obj-interior-living-sofa");
+    await point(.5,.54);
+    const sofa = (await model()).entities.at(-1);
+    assert.equal(sofa.objectDefinitionId,"obj-interior-living-sofa");
+    assert.equal(sofa.elevationOffset,partition.elevationOffset);
+    await use("Beenden");
+    await use("2D");
+    const plan = page.locator('svg[data-algreen-cad-canvas="true"]');
+    await plan.waitFor({state:"visible"});
+    assert.equal(await plan.locator("g.cadEntity").count(),3,"Only the upper shell, partition and sofa");
+    await section.selectOption("0");
+    assert.equal(await plan.locator("g.cadEntity").count(),2,"Ground floor and site");
+    await section.selectOption("");
+    await use("3D");
+    await use("Draufsicht");
+    await use("↶ Rückgängig");
+    await use("↶ Rückgängig");
     await use("↶ Rückgängig");
     assert.equal((await bodies()).length, 1);
     assert.notEqual((await bodies())[0].metadata.massingRoof, false);
-    if (!touch) {
+    {
       await use("Verschieben");
       const box = await surface();
-      await page.mouse.move(...xy(box, .5, .5));
-      await page.mouse.down();
-      await page.mouse.move(...xy(box, .56, .53), { steps: 4 });
-      await page.mouse.up();
+      if (touch) {
+        const session = await ctx.newCDPSession(page);
+        for (const [type,u,v] of [["touchStart",.5,.5],["touchMove",.56,.53],["touchEnd",.56,.53]]) {
+          const [x,y] = xy(box,u,v);
+          await session.send("Input.dispatchTouchEvent", {type,touchPoints:type==="touchEnd"?[]:[{x,y,id:1}]});
+        }
+        await session.detach();
+      } else {
+        await page.mouse.move(...xy(box, .5, .5));
+        await page.mouse.down();
+        await page.mouse.move(...xy(box, .56, .53), { steps: 4 });
+        await page.mouse.up();
+      }
       assert.notDeepEqual((await bodies())[0].points, building.points, "Moving must change actual 3D vertices");
       await use("↶ Rückgängig");
       assert.deepEqual((await bodies())[0].points, building.points);
@@ -116,7 +158,7 @@ async function exercise(browser, url, touch) {
     assert.deepEqual((await model()).entities, saved, "A reload must preserve the project");
     assert.deepEqual(errors, []);
     console.log("Chrome/WebGL " + viewport.width + "×" + viewport.height + (touch ? " Touch" : " Maus") +
-      ": volle Breite, Zeichnen, Korrektur, Fassade, Geschoss, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
+      ": volle Breite, Zeichnen, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
   } finally { await ctx.close(); }
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { onStorey, storeyEntities, type StoreyCut } from "@/core/cad/massing";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
 import { boundsIntersect, distance, entityBounds, entityCenter, makeId, polylineLength, roundMetric, translateEntity } from "@/core/cad/geometry";
@@ -116,7 +117,8 @@ function snapLabel(mode: SnapResult["mode"]) {
   return "";
 }
 
-export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPlace }: {
+export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPlace, cut }: {
+  cut?: StoreyCut;
   commandHost?: HTMLElement | null;
   onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
   linePreset?: LinearCatalogSelection | null;
@@ -140,7 +142,6 @@ export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPla
     planReference,
     setSelectedIds,
     toggleSelectedId,
-    addEntity,
     moveEntities,
     deleteSelected,
     duplicateSelected,
@@ -160,14 +161,20 @@ export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPla
   const [drag, setDrag] = useState<DragState>(null);
 
   const layerMap = useMemo(() => new Map(layers.map(layer => [layer.id, layer])), [layers]);
+  function addEntity(entity: CadEntity, label: string) {
+    if (!cut) return store.addEntity(entity, label);
+    const item = onStorey(entity, cut, layerMap.get(entity.layerId), entity.kind === "building" ? cut.base : cut.floor);
+    if (item.kind === "wall") item.height = Math.min(item.height, cut.ceiling - cut.floor);
+    store.addEntity(item, label);
+  }
   const visibleEntities = useMemo(
     () => {
-      const layerOrder = new Map(layers.map((layer, index) => [layer.id, index]));
-      return entities
-        .filter(entity => entity.visible && layerMap.get(entity.layerId)?.visible !== false)
-        .sort((a, b) => (layerOrder.get(a.layerId) ?? 0) - (layerOrder.get(b.layerId) ?? 0));
-    },
-    [entities, layerMap, layers]
+      const order = new Map(layers.map((layer, i) => [layer.id, i]));
+      const rank = (e: CadEntity) => e.metadata?.objectType === "property-boundary" ? 0 : e.metadata?.massing ? 1 : 2;
+      return storeyEntities(entities, layers, cut)
+        .sort((a,b) => rank(a) - rank(b) ||
+          (order.get(a.layerId) ?? 0) - (order.get(b.layerId) ?? 0));
+    }, [entities, layers, cut]
   );
 
   const moveDelta = drag?.type === "move"
@@ -846,7 +853,7 @@ export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPla
       const points = entity.points.map(point => `${point.x * BASE_SCALE},${point.y * BASE_SCALE}`).join(" ");
       return (
         <g key={entity.id} data-layer-id={entity.layerId} data-layer-printable={printable ? "true" : "false"} onPointerDown={event => handleEntityPointerDown(event, entity)} className={locked ? "cadEntity locked" : "cadEntity"}>
-          <polygon points={points} fill={fill} fillOpacity={opacity * .72} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dashArray(entity.linePattern, zoom)} />
+          <polygon points={points} fill={fill} fillOpacity={opacity * (cut && entity.metadata?.massing ? .16 : .72)} stroke={stroke} strokeWidth={cut && entity.metadata?.massing ? Math.max(strokeWidth,.18*BASE_SCALE) : strokeWidth} strokeDasharray={dashArray(entity.linePattern, zoom)} />
           <text x={entity.position.x * BASE_SCALE} y={entity.position.y * BASE_SCALE + 4 / zoom} textAnchor="middle" fontSize={12 / zoom} fill="#2f0c16">{entity.name}</text>
           {showDimensions && <DimensionLabel point={entity.position} text={`${roundMetric(entity.width)} × ${roundMetric(entity.depth)} m`} zoom={zoom} />}
           {selected && entity.points.map((point, index) => <circle key={index} cx={point.x * BASE_SCALE} cy={point.y * BASE_SCALE} r={5 / zoom} fill="#fff5e8" stroke="#7b1c31" strokeWidth={2 / zoom} />)}

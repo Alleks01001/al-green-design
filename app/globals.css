@@ -431,6 +431,9 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioRibbon .cadControlRow{margin-left:auto;border:0;padding:0}
 .studioRibbon .massingTools{border:0}
 .studioRibbon .massingQuickPlace{margin-top:0}
+.studioRibbon .storeyPicker select{font-weight:600;max-width:162px}
+.studioRibbon .massingTools .storeyPicker select:not(:has(option[value=""]:checked)){background:#175748;border-color:#76c0a3;color:#f7fff5}
+.studioRibbon .floorDatum{font-size:13px;color:#a6e2ca;font-variant-numeric:tabular-nums;padding-inline:5px}
 .studioRibbon .massingQuickPlace select{width:175px}
 .studioRibbon .massingSelection{padding-top:4px;border-top:1px solid #704051}
 .studioRibbon .massingSelection input[type=color]{width:36px}

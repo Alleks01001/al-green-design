@@ -1,7 +1,55 @@
 import { makeId, transformEntityAround } from "./geometry";
-import type { BimProperties, CadEntity, Vec2 } from "@/types/domain";
+import type { BimProperties, CadEntity, Layer, Vec2 } from "@/types/domain";
 
 export type MassingSettings = { height: number; elevation: number };
+
+export const slabDepth = (entity: CadEntity) => Math.min(.25, entity.height / 3);
+export type StoreyCut = { base: number; floor: number; ceiling: number; next: number };
+
+// Levels are measured from one site datum, not from the terrain beneath each leg
+// of a chair. The cut is transient: it never changes entity or layer visibility.
+export function storeys(entities: CadEntity[], layers: Layer[]): StoreyCut[] {
+  const byId = new Map(layers.map(l => [l.id, l]));
+  const levels = new Map<number, StoreyCut>();
+  for (const body of entities) {
+    const layer = byId.get(body.layerId);
+    if (!body.visible || layer?.visible === false || !body.metadata?.massing) continue;
+    const base = Number(((layer?.elevation ?? 0) + (body.elevationOffset ?? 0)).toFixed(5));
+    const top = base + body.height;
+    const floor = base + slabDepth(body);
+    const flatRoof = body.metadata.massingRoof !== false && !["gable","shed"].includes(String(body.metadata.massingRoofStyle));
+    const ceiling = top - (flatRoof ? slabDepth(body) : 0);
+    const earlier = levels.get(base);
+    if (!earlier || ceiling > earlier.ceiling) levels.set(base, { base, floor, ceiling, next: top });
+  }
+  const cuts = [...levels.values()].sort((a,b) => a.base - b.base);
+  cuts.forEach((cut,i) => {
+    cut.next = Math.min(cut.next, cuts[i+1]?.base ?? Infinity);
+    cut.ceiling = Math.min(cut.ceiling, cut.next);
+  });
+  return cuts;
+}
+
+// A section is a view, never a change to the project. Doors/windows belong to
+// the level of their wall even if their sill happens to be above a split level.
+export function storeyEntities(entities: CadEntity[], layers: Layer[], cut?: StoreyCut) {
+  const byId = new Map(layers.map(l => [l.id, l]));
+  const hosts = new Map(entities.map(e => [e.id, e]));
+  return entities.filter(e => {
+    if (!e.visible || byId.get(e.layerId)?.visible === false) return false;
+    if (!cut) return true;
+    const owner = hosts.get(String(e.metadata?.hostWallId ?? "")) ?? e;
+    if (!owner.visible || byId.get(owner.layerId)?.visible === false) return false;
+    const base = (owner.elevationOffset ?? 0) + (byId.get(owner.layerId)?.elevation ?? 0);
+    return base >= cut.base - .00001 && base < cut.next - .00001;
+  });
+}
+
+export function onStorey(entity: CadEntity, cut: StoreyCut, layer?: Layer, z = cut.floor): CadEntity {
+  if (entity.metadata?.hostWallId) return entity;
+  return { ...entity, elevationOffset: Number((z - (layer?.elevation ?? 0)).toFixed(6)),
+    metadata: { ...entity.metadata, drawingPlane: true } };
+}
 
 export function snapMassingPoint(point: Vec2, entities: CadEntity[], grid: boolean, orthogonal: boolean, previous?: Vec2, step = .1, objectSnap = grid): Vec2 {
   let result = { ...point };

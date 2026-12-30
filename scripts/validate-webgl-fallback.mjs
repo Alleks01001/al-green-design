@@ -105,7 +105,7 @@ try {
     getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
     setPointerCapture() {}, hasPointerCapture() { return true; }, releasePointerCapture() {}
   };
-  let activeCamera;
+  let activeCamera, activeScene;
   const normalMount = {
     clientWidth: 800, clientHeight: 600,
     appendChild(child) { assert.equal(child, canvas); attached = true; },
@@ -117,7 +117,7 @@ try {
     shadowMap = {};
     setPixelRatio() {}
     setSize() {}
-    render(scene, camera) { rendered = true; activeCamera = camera; camera.updateMatrixWorld(true); scene.updateMatrixWorld(true); }
+    render(scene, camera) { rendered = true; activeCamera = camera; activeScene = scene; camera.updateMatrixWorld(true); scene.updateMatrixWorld(true); }
     dispose() { disposed = true; }
   };
   globalThis.devicePixelRatio = 1;
@@ -193,6 +193,35 @@ try {
     assert.equal(edited,undefined);
     act(() => { pointer("pointerdown",-2,-2,3); pointer("pointermove",-4,-1,3); pointer("pointerup",-4,-1,3); });
     assert.deepEqual(edited,{index:0,point:{x:-4,y:-1}});
+    // A real Three ray through the centre must reach only the requested
+    // floor. Test a nonzero layer elevation and site datum independently.
+    const {storeys,storeyEntities,onStorey}=require("@/core/cad/massing");
+    store.layers[0].elevation = .8;
+    store.terrain.baseElevation = 1.5;
+    const ground = { ...mass.entity, id: "lower", metadata: { ...mass.entity.metadata, massingRoof:false } };
+    const upper = { ...mass.entity, id: "upper", elevationOffset:3 };
+    store.entities=[ground,upper];
+    store.selectedIds=[];
+    const [eg,og]=storeys(store.entities,store.layers);
+    assert.deepEqual(eg,{base:.8,floor:1.05,ceiling:3.8,next:3.8});
+    assert.deepEqual(og,{base:3.8,floor:4.05,ceiling:6.55,next:6.8});
+    for (const [cut,id] of [[eg,"lower"],[og,"upper"]]) {
+      act(()=>tree.update(React.createElement(ThreeViewport,{cut})));
+      assert.ok(activeScene.getObjectByName("entity:"+id));
+      assert.ok(!activeScene.getObjectByName("entity:"+(id==="lower"?"upper":"lower")));
+      const ray = new THREE.Raycaster(new THREE.Vector3(0,20,0), new THREE.Vector3(0,-1,0));
+      const hits = ray.intersectObjects(activeScene.children,true);
+      assert.ok(Math.abs(hits[0].point.y-(1.5+cut.floor))<1e-5,"No covering roof or ceiling");
+    }
+    const chair = onStorey({id:"chair",visible:true,layerId:"furniture"},og,{elevation:-1.1});
+    assert.equal(chair.elevationOffset,5.15);
+    assert.deepEqual(storeyEntities([chair], [{id:"furniture",elevation:-1.1}],eg),[]);
+    assert.deepEqual(storeyEntities([chair], [{id:"furniture",elevation:-1.1}],og),[chair]);
+    act(()=>{pointer("pointerdown",0,0,5.55,"touch");pointer("pointermove",1,1,5.55,"touch");pointer("pointerup",1,1,5.55,"touch")});
+    assert.deepEqual(moved.ids,["upper"]);
+    assert.ok(Math.abs(moved.delta.x - 1)<.01 && Math.abs(moved.delta.y - 1)<.01);
+    store.layers[0].elevation=0;
+    store.terrain.baseElevation=0;
     assert.equal(previousContexts,contexts,"Tools and scene updates must reuse a single WebGL context");
     store.entities=[];store.selectedIds=[];
     act(() => { tree.unmount(); }); tree = undefined;

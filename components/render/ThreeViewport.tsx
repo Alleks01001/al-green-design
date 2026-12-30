@@ -14,7 +14,7 @@ import { addMassingFacade } from "./massingFacade";
 import { addMassingRoof } from "./massingRoof";
 import type { CadEntity, Vec2 } from "@/types/domain";
 import type { LinearCatalogSelection } from "@/core/cad/catalogPlacement";
-import { createMassing, ellipseFootprint, curvedFootprint, massingControls, snapMassingPoint, type MassingSettings } from "@/core/cad/massing";
+import { storeyEntities, slabDepth, type StoreyCut, createMassing, ellipseFootprint, curvedFootprint, massingControls, snapMassingPoint, type MassingSettings } from "@/core/cad/massing";
 import { makeId } from "@/core/cad/geometry";
 
 function materialDefinition(entity: CadEntity) {
@@ -289,7 +289,14 @@ const contourTools = ["massing-polygon", "massing-curve", "polygon", "polyline",
 const spanTools = ["massing-ellipse", "massing-wall", "massing-beam", "line", "wall", "rectangle", "circle", "ellipse", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"];
 const linearTools = ["massing-wall", "massing-beam", "line", "wall", "path", "fence", "hedge", "dimension"];
 
-export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
+const initialView = { azimuth: .51, elevation: .4, radius: 21.5 };
+function viewAngle(aspect: number) {
+  // Retain a usable horizontal field on narrow screens.
+  return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(Math.PI / 8) * Math.max(1, 1.14 / Math.max(.45, aspect))));
+}
+
+export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper", linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
+  cut?: StoreyCut;
   commandHost?: HTMLElement | null;
   footprintLabel?: string;
   linePreset?: LinearCatalogSelection | null;
@@ -305,7 +312,9 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
   walkMode?: boolean;
 } = {}) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const cameraStateRef = useRef({ azimuth: Math.atan2(16, 17), elevation: .63, radius: 26 });
+  const cameraStateRef = useRef({ ...initialView });
+  const previousLevel = useRef<number | null>(null);
+  const orbitBeforeCut = useRef({ ...initialView });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [draftCount, setDraftCount] = useState(0);
   const [dimension, setDimension] = useState("");
@@ -321,7 +330,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
   actions.current = { setSelectedIds, moveEntities, addEntity, undo, redo, deleteSelected, duplicateSelected };
   const interaction = useRef({ linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace });
   interaction.current = { linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace };
-  const targetRef = useRef(new THREE.Vector3(0, .8, 0));
+  const targetRef = useRef(new THREE.Vector3(0, 1.95, 0));
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
   const navigation = useRef<(mode: "home" | "in" | "out" | "top") => void>(() => {});
 
@@ -359,11 +368,23 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     scene.background = new THREE.Color(environment.sky);
     scene.fog = renderSettings.fogEnabled ? new THREE.FogExp2(environment.sky, renderSettings.fogDensity) : null;
 
-    const camera = new THREE.PerspectiveCamera(45, mount.clientWidth / Math.max(1, mount.clientHeight), 0.1, 250);
+    const aspect = Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight);
+    const camera = new THREE.PerspectiveCamera(viewAngle(aspect), aspect, 0.06, 500);
+    const datum = elevationAt(terrain,0,0);
+    const centerY = datum + (cut ? cut.floor : 1.95);
+    const nextLevel = cut?.base ?? null;
+    if (previousLevel.current !== nextLevel) {
+      if (previousLevel.current === null) {
+        orbitBeforeCut.current = cameraStateRef.current;
+        cameraStateRef.current = { ...cameraStateRef.current, azimuth: 0, elevation: Math.PI / 2 - .001 };
+      } else if (!cut) cameraStateRef.current = orbitBeforeCut.current;
+      previousLevel.current = nextLevel;
+    }
+    targetRef.current.y = centerY;
     const initialCamera = cameraStateRef.current;
     const initialHorizontal = Math.cos(initialCamera.elevation) * initialCamera.radius;
     camera.position.set(Math.sin(initialCamera.azimuth) * initialHorizontal, Math.sin(initialCamera.elevation) * initialCamera.radius, Math.cos(initialCamera.azimuth) * initialHorizontal)
-      .add(targetRef.current).sub(new THREE.Vector3(0, .8, 0));
+      .add(targetRef.current);
     camera.lookAt(targetRef.current);
 
     const qualityScale = renderSettings.quality === "ultra" ? 2.4 : renderSettings.quality === "high" ? 1.8 : 1.15;
@@ -385,6 +406,8 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     sun.castShadow = true;
     const shadowMapSize = renderSettings.quality === "ultra" ? 4096 : renderSettings.quality === "high" ? 2048 : 1024;
     sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+    sun.shadow.normalBias = .018;
+    sun.shadow.bias = -.00012;
     sun.shadow.camera.left = -22;
     sun.shadow.camera.right = 22;
     sun.shadow.camera.top = 22;
@@ -399,7 +422,11 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     scene.add(group);
     const layerMap = new Map(layers.map(layer => [layer.id, layer]));
 
-    if (terrain.enabled && terrain.points.length === terrain.resolutionX * terrain.resolutionZ) {
+    const shown = storeyEntities(entities, layers, cut);
+    const layerZ = layerMap.get(activeLayerId)?.elevation ?? 0;
+    const floorOffset = cut ? Number((cut.floor - layerZ).toFixed(6)) : 0;
+    const workOffset = activeTool?.startsWith("massing-") ? massingSettings?.elevation ?? floorOffset : floorOffset;
+    if (!cut && terrain.enabled && terrain.points.length === terrain.resolutionX * terrain.resolutionZ) {
       const geometry = new THREE.PlaneGeometry(terrain.width, terrain.depth, terrain.resolutionX - 1, terrain.resolutionZ - 1);
       geometry.rotateX(-Math.PI / 2);
       const position = geometry.getAttribute("position");
@@ -421,12 +448,13 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
       }
     }
 
-    for (const entity of entities.filter(item => item.visible && layerMap.get(item.layerId)?.visible !== false)) {
+    for (const entity of shown) {
       if (entity.kind === "annotation" && entity.shape !== "line" && entity.shape !== "polyline") continue;
       const selected = selectedIds.includes(entity.id);
       const layerElevation = layerMap.get(entity.layerId)?.elevation ?? 0;
       // A level floor must stay on the drawing plane when the site slopes.
-      const fixedDatum = entity.metadata?.massing || entity.metadata?.drawingPlane;
+      const fixedDatum = entity.metadata?.massing || entity.metadata?.drawingPlane ||
+        (entity.metadata?.hostWallId && shown.find(e => e.id === entity.metadata?.hostWallId)?.metadata?.drawingPlane);
       const terrainY = fixedDatum ? elevationAt(terrain, 0, 0) : elevationAt(terrain, entity.position.x, entity.position.y);
       const baseY = terrainY + layerElevation + (entity.elevationOffset ?? 0);
       const entityGroup = new THREE.Group();
@@ -477,9 +505,9 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
           mesh.position.y = y; mesh.castShadow = true; mesh.receiveShadow = true; entityGroup.add(mesh);
         };
         if (hollow) {
-          const thickness = Math.min(.25, entity.height / 3);
+          const thickness = slabDepth(entity);
           slab(thickness, baseY);
-          if (showMassingRoofs && entity.metadata?.massingRoof !== false) {
+          if (!cut && showMassingRoofs && entity.metadata?.massingRoof !== false) {
             if (!addMassingRoof(entityGroup, entity, baseY)) slab(thickness, baseY + entity.height - thickness);
           }
           addMassingFacade(entityGroup, { ...entity, fillColor: materialColor(entity) }, baseY);
@@ -517,7 +545,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
       finishEntity();
     }
 
-    if (!terrain.enabled) {
+    if (!terrain.enabled && !cut) {
       const ground = new THREE.Mesh(
         new THREE.PlaneGeometry(50, 40),
         new THREE.MeshStandardMaterial({ color: environment.ground, roughness: 0.94 })
@@ -530,8 +558,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
 
     if (renderSettings.gridVisible3d && gridVisible) {
       const grid = new THREE.GridHelper(40, Math.min(400, Math.round(40 / (gridSize || .5))), "#794556", "#9cb19a");
-      grid.position.y = elevationAt(terrain, 0, 0) + (layerMap.get(activeLayerId)?.elevation ?? 0) +
-        (activeTool?.startsWith("massing-") ? massingSettings?.elevation ?? 0 : 0) + .003;
+      grid.position.y = datum + layerZ + workOffset + .003;
       (grid.material as THREE.Material).transparent = true;
       (grid.material as THREE.Material).opacity = 0.22;
       scene.add(grid);
@@ -547,8 +574,9 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     let radius = initialCamera.radius;
     let gesture: "orbit" | "move" | "draw" | "click" | "massing" = "orbit";
     let dragStart: THREE.Vector3 | null = null;
-    if (draft.current.tool !== activeTool || draft.current.layer !== activeLayerId) {
-      draft.current = { tool: activeTool, layer: activeLayerId, points: [], anchor: null };
+    const workingLayer = activeLayerId + ":" + (cut?.base ?? "all");
+    if (draft.current.tool !== activeTool || draft.current.layer !== workingLayer) {
+      draft.current = { tool: activeTool, layer: workingLayer, points: [], anchor: null };
     }
     const currentDraft = draft.current;
     let drawStart = currentDraft.anchor;
@@ -568,7 +596,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     scene.add(dots);
     const handles = new THREE.Group();
     scene.add(handles);
-    const editEntity = editMassing && selectedIds.length === 1 ? entities.find(e => e.id === selectedIds[0] && e.metadata?.massing === true && !e.locked && !layerMap.get(e.layerId)?.locked) : undefined;
+    const editEntity = editMassing && selectedIds.length === 1 ? shown.find(e => e.id === selectedIds[0] && e.metadata?.massing === true && !e.locked && !layerMap.get(e.layerId)?.locked) : undefined;
     const editY = editEntity ? elevationAt(terrain, 0, 0) + (layerMap.get(editEntity.layerId)?.elevation ?? 0) + (editEntity.elevationOffset ?? 0) + editEntity.height : 0;
     if (editEntity) {
       const sphere = new THREE.SphereGeometry(Math.max(.12, cameraStateRef.current.radius / 180), 12, 8);
@@ -585,9 +613,12 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     let walkYaw = 0, walkPitch = 0;
     const walkKeys = new Set<string>();
     if (walking) {
-      const selected = entities.find(e => selectedIds.includes(e.id) && e.kind === "building");
+      const selected = shown.find(e => selectedIds.includes(e.id) && e.kind === "building") ?? (cut ? shown.find(e => e.metadata?.massing) : undefined);
       const x = selected?.position.x ?? targetRef.current.x, z = selected?.position.y ?? targetRef.current.z;
-      camera.position.set(x, (selected?.metadata?.massing ? elevationAt(terrain, 0, 0) : elevationAt(terrain, x, z)) + (layerMap.get(selected?.layerId ?? "")?.elevation ?? 0) + (selected?.elevationOffset ?? 0) + 1.65, z);
+      const walkFloor = cut ? datum + cut.floor : selected?.metadata?.massing
+        ? datum + (layerMap.get(selected.layerId)?.elevation ?? 0) + (selected.elevationOffset ?? 0) + slabDepth(selected)
+        : elevationAt(terrain,x,z);
+      camera.position.set(x, walkFloor + 1.65, z);
       camera.rotation.order = "YXZ";
       camera.rotation.set(walkPitch, walkYaw, 0);
     }
@@ -602,9 +633,8 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     const walkUp = (e: KeyboardEvent) => walkKey(e, false);
     const walkBlur = () => walkKeys.clear();
     if (walking) { window.addEventListener("keydown", walkDown); window.addEventListener("keyup", walkUp); window.addEventListener("blur", walkBlur); }
-    const massingY = () => (activeTool?.startsWith("massing-") ? interaction.current.massingSettings?.elevation ?? 0 : 0) +
-      (layerMap.get(activeLayerId)?.elevation ?? 0) + elevationAt(terrain, 0, 0);
-    const visible = entities.filter(e => e.id !== editEntity?.id && layerMap.get(e.layerId)?.visible !== false);
+    const massingY = () => datum + layerZ + workOffset;
+    const visible = shown.filter(e => e.id !== editEntity?.id);
     const asPoint = (p: THREE.Vector3, previous?: Vec2): Vec2 =>
       snapMassingPoint({ x: p.x, y: p.z }, visible, snapEnabled, orthogonalMode && Boolean(previous), previous, gridSize);
     const closed = activeTool !== "polyline" && activeTool !== "wall-chain";
@@ -654,12 +684,12 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
         const xs = points.map(p => p.x), ys = points.map(p => p.y);
         actions.current.addEntity({ id: makeId(activeTool), kind: wall ? "wall" : "annotation", shape: "polyline",
           points, position: { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 },
-          name: wall ? "Wandzug" : "Polylinie", width: wall ? .25 : .05, depth: length, height: wall ? 3 : .05,
-          layerId: activeLayerId, rotation: 0, visible: true, locked: false, metadata: { objectType: wall ? "wall" : "line", drawingPlane: true }
+          name: wall ? "Wandzug" : "Polylinie", width: wall ? .25 : .05, depth: length, height: wall ? Math.min(3, cut ? cut.ceiling - cut.floor : 3) : .05,
+          elevationOffset: floorOffset, layerId: activeLayerId, rotation: 0, visible: true, locked: false, metadata: { objectType: wall ? "wall" : "line", drawingPlane: true }
         }, "In 3D gezeichnet");
         cancelMassing();
       } else if (activeTool === "polygon") {
-        const result = createMassing(points, { height: .1, elevation: 0 }, activeLayerId);
+        const result = createMassing(points, { height: .1, elevation: floorOffset }, activeLayerId);
         if ("error" in result) { setDimension(result.error); return; }
         actions.current.addEntity({ ...result.entity, kind: "surface", name: "Polygon", metadata: { landscapeFootprint: true, drawingPlane: true } }, "Polygon gezeichnet");
         cancelMassing();
@@ -716,7 +746,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     function updateCamera() {
       const horizontal = Math.cos(elevation) * radius;
       camera.position.set(Math.sin(azimuth) * horizontal, Math.sin(elevation) * radius, Math.cos(azimuth) * horizontal)
-        .add(targetRef.current).sub(new THREE.Vector3(0, .8, 0));
+        .add(targetRef.current);
       camera.lookAt(targetRef.current);
       camera.updateMatrixWorld();
       cameraStateRef.current = { azimuth, elevation, radius };
@@ -724,8 +754,10 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
 
     navigation.current = mode => {
       if (mode === "home") {
-        azimuth = Math.atan2(16, 17); elevation = .63; radius = 26;
-        targetRef.current.set(0, .8, 0);
+        azimuth = cut ? 0 : initialView.azimuth;
+        elevation = cut ? Math.PI / 2 - .001 : initialView.elevation;
+        radius = initialView.radius;
+        targetRef.current.set(0, centerY, 0);
       } else if (mode === "top") {
         azimuth = 0; elevation = Math.PI / 2 - .001;
       } else radius = Math.max(2, Math.min(140, radius * (mode === "in" ? .8 : 1.25)));
@@ -844,7 +876,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
       }
       if (gesture !== "orbit") return;
       azimuth -= dx * 0.006;
-      elevation = Math.max(0.18, Math.min(1.35, elevation + dy * 0.005));
+      elevation = Math.max(0.18, Math.min(Math.PI / 2 - .001, elevation + dy * 0.005));
       updateCamera();
     }
 
@@ -935,7 +967,8 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
             points: linear ? [start, end] : [], position: linear || activeTool !== "circle" ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } : start,
             width: linear ? preset[1] : activeTool === "circle" ? length * 2 : width,
             depth: linear ? length : activeTool === "circle" ? length * 2 : depth,
-            radius: activeTool === "circle" ? length : undefined, height: preset[2], strokeWidth: linear ? preset[1] : .05,
+            radius: activeTool === "circle" ? length : undefined, elevationOffset: floorOffset,
+            height: cut && activeTool === "wall" ? Math.min(preset[2], cut.ceiling - cut.floor) : preset[2], strokeWidth: linear ? preset[1] : .05,
             rotation: 0, layerId: activeLayerId, materialId: preset[3], visible: true, locked: false,
             metadata: activeTool === "dimension" ? { dimension: true, measuredLength: length, drawingPlane: true } :
               { objectType: activeTool === "bed" ? "planting-bed" : activeTool, drawingPlane: true }
@@ -944,9 +977,9 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
         return;
       }
       if (activeTool === "catalog-place" && !pointerMoved) {
-        const point = groundAt(event);
+        const point = groundAt(event, massingY());
         const hit = hitAt(event);
-        const target = hit?.point ?? point;
+        const target = cut ? point : hit?.point ?? point;
         if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id));
         return;
       }
@@ -1012,7 +1045,8 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
     animate();
 
     const resize = () => {
-      camera.aspect = mount.clientWidth / Math.max(1, mount.clientHeight);
+      camera.aspect = Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight);
+      camera.fov = viewAngle(camera.aspect);
       camera.updateProjectionMatrix();
       renderer.setSize(mount.clientWidth, mount.clientHeight);
     };
@@ -1053,7 +1087,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
       sun.shadow.dispose();
       renderer.renderLists?.dispose();
     };
-  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, contour, span, drawing]);
+  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, cut, contour, span, drawing]);
 
   if (webglUnavailable) {
     return (
