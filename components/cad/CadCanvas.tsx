@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
 import { boundsIntersect, distance, entityBounds, entityCenter, makeId, polylineLength, roundMetric, translateEntity } from "@/core/cad/geometry";
 import { formatDimensionValue, resolveDimensionGeometry } from "@/core/cad/dimensions";
@@ -115,7 +116,8 @@ function snapLabel(mode: SnapResult["mode"]) {
   return "";
 }
 
-export function CadCanvas({ onCatalogPlace, linePreset, onLinearPlace }: {
+export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPlace }: {
+  commandHost?: HTMLElement | null;
   onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
   linePreset?: LinearCatalogSelection | null;
   onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
@@ -635,6 +637,7 @@ export function CadCanvas({ onCatalogPlace, linePreset, onLinearPlace }: {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") return;
       const modifier = event.ctrlKey || event.metaKey;
@@ -963,22 +966,15 @@ export function CadCanvas({ onCatalogPlace, linePreset, onLinearPlace }: {
 
   return (
     <section className="viewportCard cadViewport">
-      <div className="viewportTitle">
-        <strong>2D CAD PROFESSIONAL · DETAILTOOLS</strong>
-        <span>{TOOL_HELP[activeTool]}</span>
-      </div>
-      <div className="cadHud cadHudRight">
-        <span>Zoom {Math.round(zoom * 100)} %</span>
-        <span>Layer {activeLayer?.name ?? "–"}</span>
-        <span>Höhe {(activeLayer?.elevation ?? 0) >= 0 ? "+" : "−"}{Math.abs(activeLayer?.elevation ?? 0).toFixed(2)} m</span>
-      </div>
-      {(activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") && draftPoints.length >= 2 && (
-        <div className="draftActions">
-          <button type="button" disabled={(activeTool === "polygon" || activeTool === "building-outline") && draftPoints.length < 3} onClick={completePolyline}>✓ {activeTool === "building-outline" ? "Grundriss" : activeTool === "wall-chain" ? "Wand" : activeTool === "polygon" ? "Polygon" : "Polylinie"} fertig</button>
+      {commandHost && createPortal(<div className="cadCommands">
+        <span className="commandHint">{TOOL_HELP[activeTool]}</span>
+        <span>Zoom {Math.round(zoom * 100)} % · {activeLayer?.name} · X {cursorWorld.x.toFixed(2)} / Y {cursorWorld.y.toFixed(2)} m</span>
+        {(activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") && draftPoints.length >= 1 && <>
+          <button type="button" disabled={draftPoints.length < (activeTool === "polygon" || activeTool === "building-outline" ? 3 : 2)} onClick={completePolyline}>✓ {activeTool === "building-outline" ? "Grundriss" : activeTool === "wall-chain" ? "Wand" : activeTool === "polygon" ? "Polygon" : "Polylinie"} fertig</button>
           <button type="button" onClick={() => setDraftPoints(current => current.slice(0, -1))}>Punkt zurück</button>
           <button type="button" onClick={() => setDraftPoints([])}>Abbrechen</button>
-        </div>
-      )}
+        </>}
+      </div>, commandHost)}
       <svg
         data-algreen-cad-canvas="true"
         className={`cadCanvas tool-${activeTool}`}
@@ -1116,16 +1112,6 @@ export function CadCanvas({ onCatalogPlace, linePreset, onLinearPlace }: {
           )}
         </g>
       </svg>
-      <div className="cadStatusbar">
-        <span>X {cursorWorld.x.toFixed(2)} m</span>
-        <span>Y {cursorWorld.y.toFixed(2)} m</span>
-        <span>{snapEnabled ? `SNAP ${currentSnap.mode?.toUpperCase() ?? "BEREIT"}` : "SNAP AUS"}</span>
-        <span>{gridVisible ? `RASTER ${gridSize} m` : "RASTER AUS"}</span>
-        <span className={orthogonalMode ? "statusOn" : ""}>{orthogonalMode ? "ORTHO 45°" : "ORTHO AUS"}</span>
-        <span>{selectedIds.length} gewählt</span>
-        <span className={canUndo ? "statusOn" : ""}>UNDO</span>
-        <span className={canRedo ? "statusOn" : ""}>REDO</span>
-      </div>
     </section>
   );
 }

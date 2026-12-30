@@ -39,7 +39,7 @@ const {
 
 const port = 3128;
 const baseUrl = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
+const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
   cwd: process.cwd(),
   env: { ...process.env, PORT: String(port) },
   stdio: ["ignore", "pipe", "pipe"]
@@ -193,6 +193,10 @@ async function run() {
 
 try {
   await run();
+  if (process.env.GITHUB_ACTIONS === "true" || process.argv.includes("--browser")) {
+    const { testStudio } = await import("./validate-studio-browser.mjs");
+    await testStudio(baseUrl);
+  } else console.log("Chrome-Integration separat: npm run test:browser (in GitHub Actions verpflichtend).");
 } finally {
   server.kill("SIGTERM");
   await new Promise(resolve => {

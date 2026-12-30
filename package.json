@@ -14,6 +14,7 @@
     "test:persistence": "node scripts/validate-project-persistence.mjs",
     "test:webgl": "node scripts/validate-webgl-fallback.mjs",
     "test:library": "node scripts/validate-library-models.mjs",
+    "test:browser": "node scripts/validate-alpha8.mjs --browser",
     "verify": "npm run typecheck && npm run test:designer && npm run test:persistence && npm run test:webgl && npm run test:library && npm run build && npm run validate:alpha8",
     "validate:alpha8": "node scripts/validate-alpha8.mjs"
   },
@@ -28,6 +29,7 @@
     "@types/react": "18.3.18",
     "@types/react-dom": "18.3.5",
     "@types/three": "0.164.1",
+    "playwright-core": "1.62.1",
     "react-test-renderer": "18.3.1",
     "typescript": "5.8.2"
   }

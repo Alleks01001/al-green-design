@@ -64,7 +64,7 @@ export function ElevationViewport({ direction }: { direction: ElevationDirection
 
   const objectElevations = visibleEntities.flatMap(entity => {
     const layerElevation = layerMap.get(entity.layerId)?.elevation ?? 0;
-    const base = elevationAt(terrain, entity.position.x, entity.position.y) + layerElevation + (entity.elevationOffset ?? 0);
+    const base = (entity.metadata?.massing || entity.metadata?.drawingPlane ? elevationAt(terrain, 0, 0) : elevationAt(terrain, entity.position.x, entity.position.y)) + layerElevation + (entity.elevationOffset ?? 0);
     return [base, base + Math.max(.04, entity.height)];
   });
   const referenceElevations = layers.filter(layer => layer.visible).map(layer => terrain.baseElevation + layer.elevation);
@@ -149,7 +149,7 @@ export function ElevationViewport({ direction }: { direction: ElevationDirection
           {visibleEntities.map(entity => {
             const extent = horizontalExtent(entity, direction);
             const layer = layerMap.get(entity.layerId);
-            const base = elevationAt(terrain, entity.position.x, entity.position.y) + (layer?.elevation ?? 0) + (entity.elevationOffset ?? 0);
+            const base = (entity.metadata?.massing || entity.metadata?.drawingPlane ? elevationAt(terrain, 0, 0) : elevationAt(terrain, entity.position.x, entity.position.y)) + (layer?.elevation ?? 0) + (entity.elevationOffset ?? 0);
             const top = base + Math.max(.04, entity.height);
             const x = mapX(extent.min);
             const width = Math.max(3, mapX(extent.max) - x);

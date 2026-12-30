@@ -94,6 +94,7 @@ try {
   // Verify the normal renderer path with a renderer double and real Three.js
   // scene objects. No GPU is required by CI.
   const originalRenderer = THREE.WebGLRenderer;
+  let contexts = 0;
   let attached = false;
   let rendered = false;
   let disposed = false;
@@ -111,6 +112,7 @@ try {
     replaceChildren() { attached = false; }
   };
   THREE.WebGLRenderer = class {
+    constructor() { contexts++; }
     domElement = canvas;
     shadowMap = {};
     setPixelRatio() {}
@@ -139,15 +141,60 @@ try {
       onMassingWall(a, b) { placed.push([a, b]); },
       onStructuralPlace(kind, a, b) { placed.push({ kind, a, b }); }
     });
-    const pointer = (type, x, z) => {
-      const p = new THREE.Vector3(x, 0, z).project(activeCamera);
-      handlers.get(type)({ button: 0, pointerId: 1, clientX: (p.x + 1) * 400, clientY: (1 - p.y) * 300 });
+    const pointer = (type, x, z, y = 0, pointerType = "mouse") => {
+      const p = new THREE.Vector3(x, y, z).project(activeCamera);
+      handlers.get(type)({ button: 0, pointerId: 1, pointerType, clientX: (p.x + 1) * 400, clientY: (1 - p.y) * 300 });
     };
     act(() => { tree = create(view(), { createNodeMock: () => normalMount }); });
     for (const [x, z] of [[-2,-2],[2,-2],[2,2],[-2,2]]) act(() => { pointer("pointerdown", x,z); pointer("pointerup", x,z); });
     assert.equal(tree.root.findAllByType("button").find(b => b.children[0] === "Baukörper schließen").props.disabled, false, "draft needs three vertices");
     act(() => { tree.root.findAllByType("button").find(b => b.children[0] === "Baukörper schließen").props.onClick(); });
     assert.equal(placed[0].length, 4, "3D polygon closes from real pointer projections");
+    const previousContexts = contexts;
+    const tap = (x,z) => act(() => { pointer("pointerdown",x,z,0,"touch"); pointer("pointerup",x,z,0,"touch"); });
+    tap(-2,-2); tap(2,-2); tap(1,-1);
+    act(() => tree.root.findByProps({"aria-label":"Letzten Punkt entfernen"}).props.onClick());
+    store.snapEnabled = true;
+    act(() => tree.update(view()));
+    tap(2,2); tap(-2,2); tap(-2,-2);
+    assert.equal(placed.at(-1).length,4,"Closing via the first point after changing snap must preserve the draft");
+    assert.equal(placed.length,2);
+    for (const tool of ["massing-wall","massing-beam","massing-ellipse"]) {
+      store.activeTool = tool;
+      act(() => tree.update(view()));
+      const n = placed.length;
+      tap(-2,-2);
+      assert.equal(placed.length,n);
+      tap(2,2);
+      assert.equal(placed.length,n+1,tool + " accepts two taps");
+    }
+    store.activeTool = "wall-chain";
+    let chain;
+    store.addEntity = e => { chain = e; };
+    act(() => tree.update(view()));
+    tap(-2,-2); tap(2,-2); tap(2,2);
+    act(() => tree.root.findAllByType("button").find(b => b.children[0] === "Linie abschließen").props.onClick());
+    assert.equal(chain.points.length,3);
+    const {createMassing,curvedFootprint,withMassingControls} = require("@/core/cad/massing");
+    const corners = [{x:-2,y:-2},{x:2,y:-2},{x:2,y:2},{x:-2,y:2}];
+    const mass = createMassing(curvedFootprint(corners),{height:3,elevation:0},"layer-building");
+    store.entities = [withMassingControls(mass.entity,corners)];
+    store.selectedIds = [mass.entity.id];
+    store.activeTool = "select";
+    let moved;
+    store.moveEntities = (ids,delta) => { moved={ids,delta}; };
+    act(() => tree.update(view()));
+    act(() => { pointer("pointerdown",0,0,3); pointer("pointermove",1,2,3); pointer("pointerup",1,2,3); });
+    assert.deepEqual(moved.ids,[mass.entity.id]);
+    assert.ok(Math.abs(moved.delta.x - 1)<.01 && Math.abs(moved.delta.y - 2)<.01,"Object follows the hit depth");
+    let edited;
+    act(() => tree.update(React.createElement(ThreeViewport,{editMassing:true,onMassingVertex:(index,point)=>{edited={index,point};}})));
+    act(() => { pointer("pointerdown",-2,-2,3); pointer("pointermove",-3,-2,3); pointer("pointercancel",-3,-2,3); });
+    assert.equal(edited,undefined);
+    act(() => { pointer("pointerdown",-2,-2,3); pointer("pointermove",-4,-1,3); pointer("pointerup",-4,-1,3); });
+    assert.deepEqual(edited,{index:0,point:{x:-4,y:-1}});
+    assert.equal(previousContexts,contexts,"Tools and scene updates must reuse a single WebGL context");
+    store.entities=[];store.selectedIds=[];
     act(() => { tree.unmount(); }); tree = undefined;
     for (const [tool, count] of [["massing-curve",32],["massing-ellipse",64],["massing-wall",2],["massing-beam",0],["massing-column",0]]) {
       store.activeTool = tool;
@@ -162,6 +209,31 @@ try {
       if (count) assert.equal(last.length, count, tool); else assert.equal(last.kind, tool === "massing-beam" ? "beam" : "column", tool);
       act(() => { tree.unmount(); }); tree = undefined;
     }
+    // Exercise the real history and persistence reducer independently of the mocked GPU.
+    delete require.cache[storePath];
+    const {ProjectStoreProvider,useProjectStore} = require(storePath);
+    let current, saved;
+    globalThis.window.localStorage = { getItem() { return null; }, setItem(_,s) { saved=JSON.parse(s).project; } };
+    function Probe() { current=useProjectStore(); return null; }
+    act(() => { tree=create(React.createElement(ProjectStoreProvider,null,React.createElement(Probe))); });
+    act(() => current.addEntityWithBim(mass.entity,mass.bim));
+    act(() => current.updateEntity(mass.entity.id,{height:6}));
+    assert.equal(saved.bim.find(b => b.entityId===mass.entity.id).quantity,mass.bim.quantity*2);
+    act(() => current.undo());
+    assert.equal(saved.entities.at(-1).height,3);
+    assert.equal(saved.bim.find(b => b.entityId===mass.entity.id).quantity,mass.bim.quantity);
+    act(() => current.stackStorey());
+    assert.equal(saved.entities.at(-1).elevationOffset,3);
+    assert.equal(saved.entities.at(-2).metadata.massingRoof,false);
+    assert.notEqual(saved.entities.at(-1).id,mass.entity.id);
+    assert.equal(saved.bim.at(-1).entityId,saved.entities.at(-1).id);
+    act(() => current.undo());
+    assert.equal(saved.entities.at(-1).id,mass.entity.id);
+    assert.notEqual(saved.entities.at(-1).metadata.massingRoof,false);
+    act(() => current.redo());
+    assert.equal(saved.entities.at(-1).elevationOffset,3);
+    act(() => { tree.unmount(); }); tree=undefined;
+    console.log("3D: Touch, Entwurf, Wandzug, Verschieben, Kurvengriff, Abbruch, Geometrie/BIM, Geschoss und Undo/Redo OK.");
   } finally {
     THREE.WebGLRenderer = originalRenderer;
   }

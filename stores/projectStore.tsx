@@ -13,6 +13,7 @@ import { distance, entitiesBounds, entityCenter, makeId, transformEntityAround, 
 import { mirrorEntity, offsetEntity, polarTransformEntity, trimOrExtendLine, type LineEditMode, type MirrorAxis } from "@/core/cad/modify";
 import { isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
 import { syncFacadePanels } from "@/core/cad/facadePanels";
+import { editFootprint, footprintArea } from "@/core/cad/massing";
 import { applyTerrainPreset, createTerrainGrid } from "@/engines/terrain/terrainEngine";
 import {
   INITIAL_PROJECT_PERSISTENCE,
@@ -74,6 +75,7 @@ type Store = ProjectState & {
   moveEntities: (ids: string[], delta: Vec2, label?: string) => void;
   deleteSelected: () => void;
   duplicateSelected: () => void;
+  stackStorey: () => void;
   offsetSelected: (distance: number) => void;
   mirrorSelected: (axis: MirrorAxis, copy: boolean) => void;
   createRectangularArray: (options: { rows: number; columns: number; spacingX: number; spacingY: number }) => void;
@@ -138,7 +140,7 @@ const initialProject: ProjectState = {
   id: "project-main",
   name: "AL Green Design Studio 3.1 Professional CAD",
   activeTool: "select",
-  viewMode: "split",
+  viewMode: "3d",
   selectedIds: [],
   activeLayerId: "layer-site",
   gridSize: 0.5,
@@ -311,7 +313,7 @@ export function createNewProjectState(options: NewProjectOptions): ProjectState 
   project.selectedIds = options.createProperty ? [propertyId] : [];
   project.activeLayerId = "layer-site";
   project.activeTool = "select";
-  project.viewMode = "2d";
+  project.viewMode = "3d";
   project.terrain = {
     ...project.terrain,
     enabled: options.terrainEnabled,
@@ -576,12 +578,28 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         selectedIds: entities.map(entity => entity.id)
       })),
       updateEntity: (id, patch, label = "Eigenschaft geändert") => commit(label, current => {
-        const entities = current.entities.map(entity => entity.id === id ? { ...entity, ...patch } : entity);
-        return { ...current, entities: refreshDynamicConnections(entities) };
+        const entities = current.entities.map(entity => {
+          if (entity.id !== id) return entity;
+          if (entity.shape === "polygon") return editFootprint(entity, patch);
+          if (patch.rotation !== undefined && !patch.points && entity.points.length >= 2)
+            return { ...transformEntityAround(entity, entity.position, { rotationDegrees: patch.rotation - entity.rotation }), ...patch };
+          return { ...entity, ...patch };
+        });
+        const updated = entities.find(e => e.id === id);
+        const volume = updated?.metadata?.massing === true;
+        const recalc = updated && (volume || updated.metadata?.landscapeFootprint) &&
+          (patch.points || patch.width !== undefined || patch.depth !== undefined || patch.height !== undefined);
+        const bim = recalc ? current.bim.map(item => item.entityId === id && item.unit === (volume ? "m³" : "m²")
+          ? { ...item, quantity: footprintArea(updated.points) * (volume ? updated.height : 1) } : item) : current.bim;
+        return { ...current, bim, entities: refreshDynamicConnections(entities) };
       }),
       moveEntities: (ids, delta, label = "Objekte verschoben") => {
         if (Math.abs(delta.x) < 0.0001 && Math.abs(delta.y) < 0.0001) return;
-        const idSet = new Set(ids);
+        const idSet = new Set(ids.filter(id => {
+          const e = project.entities.find(item => item.id === id);
+          return e && !e.locked && !project.layers.find(layer => layer.id === e.layerId)?.locked;
+        }));
+        if (!idSet.size) return;
         commit(label, current => {
           const entities = current.entities.map(entity => {
             if (!idSet.has(entity.id)) return entity;
@@ -596,7 +614,8 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
       },
       deleteSelected: () => {
         if (project.selectedIds.length === 0) return;
-        const selected = new Set(project.selectedIds);
+        const selected = new Set(editableSelection(project).map(e => e.id));
+        if (!selected.size) return;
         commit("Auswahl gelöscht", current => {
           const removedIds = new Set(current.entities.filter(entity => selected.has(entity.id) && !entity.locked).map(entity => entity.id));
           for (const entity of current.entities) {
@@ -618,8 +637,23 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
           };
         });
       },
+      stackStorey: () => {
+        const [base] = editableSelection(project);
+        if (!base?.metadata?.massing || project.selectedIds.length !== 1 || (base.elevationOffset ?? 0) + base.height > 200) return;
+        commit("Geschoss kopiert", current => {
+          const copies = cloneSelectionBatch([base], current.bim, entity => ({
+            ...entity, elevationOffset: (entity.elevationOffset ?? 0) + entity.height,
+            points: entity.points.map(p => ({ ...p })), position: { ...entity.position }
+          }), "Obergeschoss");
+          const lower = current.entities.map(e => e.id !== base.id ? e : {
+            ...e, metadata: { ...e.metadata, massingRoof: false }
+          });
+          return { ...current, entities: [...lower, ...copies.entities], bim: [...current.bim, ...copies.bim],
+            selectedIds: copies.entities.map(e => e.id), activeTool: "select", viewMode: "3d" };
+        });
+      },
       duplicateSelected: () => {
-        const selected = project.entities.filter(entity => project.selectedIds.includes(entity.id) && !entity.locked);
+        const selected = editableSelection(project);
         if (selected.length === 0) return;
         commit("Auswahl dupliziert", current => {
           const idMap = new Map(selected.map(entity => [entity.id, makeId(entity.kind)]));

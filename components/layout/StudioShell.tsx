@@ -63,6 +63,24 @@ const workspaces = [
 ] as const;
 type Workspace = typeof workspaces[number][0];
 const quickTools: CadTool[] = ["select", "move", "pan", "line", "rectangle", "wall"];
+const footprintLabels = { building: "Baukörper", terrace: "Terrasse", bed: "Beet", water: "Wasserfläche", path: "Wegfläche" };
+const buildingTools = [
+  ["massing-polygon", "Freier Umriss"], ["massing-curve", "Freie Kurve"], ["massing-ellipse", "Rundform"],
+  ["massing-wall", "Innenwand"], ["massing-beam", "Träger"], ["massing-column", "Stütze"]
+] as const;
+
+function Metric({ name, value, min, max, onCommit }: {
+  name: string; value: number; min: number; max: number; onCommit: (n: number) => void;
+}) {
+  return <label>{name}<input key={value} type="number" step="any" min={min} max={max} defaultValue={Number(value.toFixed(4))}
+    onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+    onBlur={e => {
+      const field = e.currentTarget;
+      const n = field.valueAsNumber;
+      if (Number.isFinite(n) && n >= min && n <= max && n !== value) onCommit(n);
+      else field.value = String(Number(value.toFixed(4)));
+    }} /></label>;
+}
 
 export function StudioShell() {
   const store = useProjectStore();
@@ -117,7 +135,13 @@ export function StudioShell() {
   const [sectionDepth, setSectionDepth] = useState(0.4);
   const [faceIndex, setFaceIndex] = useState(0);
   const [footprintUse, setFootprintUse] = useState<"building" | "terrace" | "bed" | "water" | "path">("building");
-  const [quickObject, setQuickObject] = useState("");
+  const [commandHost, setCommandHost] = useState<HTMLDivElement | null>(null);
+  const [cadHost, setCadHost] = useState<HTMLDivElement | null>(null);
+  const activeMassing = activeTool.startsWith("massing-");
+  const isFootprint = ["massing-curve", "massing-polygon", "massing-ellipse"].includes(activeTool);
+  const section = activeTool === "massing-column" || activeTool === "massing-beam";
+  const canEdit = store.entities.some(e => selectedIds.includes(e.id) && !e.locked && !layers.find(l => l.id === e.layerId)?.locked);
+  const drawing3d = viewMode === "3d" || viewMode === "split";
   const selectedMassing = selectedIds.length === 1 ? store.entities.find(e => e.id === selectedIds[0] && e.metadata?.massing === true) : undefined;
 
   function startMassing(tool: "massing-polygon" | "massing-ellipse" | "massing-wall" | "massing-curve" | "massing-beam" | "massing-column") {
@@ -125,6 +149,15 @@ export function StudioShell() {
     setEditMassing(false);
     setWalkMode(false);
     setTool(tool); setViewMode("3d"); setActionMessage(null);
+  }
+
+  function switchView(mode: typeof viewMode) {
+    setWorkspace(null);
+    if (mode === viewMode) return;
+    if (activeMassing || activeTool === "building-outline" || mode === "front" || mode === "side") chooseTool("select");
+    setWalkMode(false);
+    setEditMassing(false);
+    setViewMode(mode);
   }
 
   function placeStructural(kind: "beam" | "column", start: Vec2, end?: Vec2) {
@@ -141,7 +174,7 @@ export function StudioShell() {
       points: kind === "beam" && end ? [start, end] : [], position, width: sectionWidth,
       depth: kind === "beam" ? length : sectionDepth, height: kind === "beam" ? sectionDepth : massing.height,
       strokeWidth: sectionWidth, elevationOffset: massing.elevation, rotation: 0, layerId: activeLayerId,
-      materialId: "mat-concrete", visible: true, locked: false, metadata: { structuralType: kind } },
+      materialId: "mat-concrete", visible: true, locked: false, metadata: { structuralType: kind, drawingPlane: true } },
       { entityId: id, category: "Tragwerk", classification: name, phase: "Neubau", unit: "m³",
         quantity: sectionWidth * sectionDepth * (kind === "beam" ? length : massing.height), wastePercent: 0,
         unitPrice: 0, laborUnitPrice: 0, carbonKgPerUnit: 0, maintenanceCycle: "keine", custom: { estimateMissing: true } }, `${name} gezeichnet`);
@@ -160,11 +193,11 @@ export function StudioShell() {
     store.addEntityWithBim({ id, kind: "wall", shape: "line", name: "Innenwand", points: [start, end],
       position: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }, width: .2, strokeWidth: .2,
       depth: length, height: massing.height, elevationOffset: massing.elevation, rotation: 0,
-      layerId: activeLayerId, materialId: "mat-concrete", visible: true, locked: false, metadata: { objectType: "wall" }
+      layerId: activeLayerId, materialId: "mat-concrete", visible: true, locked: false, metadata: { objectType: "wall", drawingPlane: true }
     }, { entityId: id, category: "Architektur", classification: "Innenwand", phase: "Neubau", unit: "m²",
       quantity: length * massing.height, wastePercent: 0, unitPrice: 0, laborUnitPrice: 0, carbonKgPerUnit: 0,
       maintenanceCycle: "keine", custom: { estimateMissing: true } }, "Innenwand in 3D gezeichnet");
-    setActionMessage("Innenwand erstellt. Nächste Wand ziehen oder Auswahl wählen.");
+    setActionMessage(null);
   }
 
   function placeMassing(points: Vec2[]) {
@@ -185,14 +218,16 @@ export function StudioShell() {
     const controls = activeTool === "massing-curve" ? points.filter((_, i) => i % 8 === 0) : undefined;
     const entity = controls ? withMassingControls(result.entity, controls) : result.entity;
     store.addEntityWithBim(entity, result.bim, "Freien Baukörper erstellt");
-    setActionMessage("Baukörper erstellt. Weiterzeichnen oder Auswahl wählen.");
+    setFaceIndex(0);
+    chooseTool("select");
+    setActionMessage(null);
     return true;
   }
 
   function patchMassing(patch: Partial<CadEntity>) {
     if (!selectedMassing || selectedMassing.locked || layers.find(l => l.id === selectedMassing.layerId)?.locked) return;
     store.updateEntity(selectedMassing.id, patch, "Baukörper angepasst");
-    if (patch.height !== undefined) store.updateBim(selectedMassing.id, { quantity: footprintArea(selectedMassing.points) * patch.height });
+
   }
 
   function moveMassingVertex(index: number, point: Vec2) {
@@ -204,9 +239,9 @@ export function StudioShell() {
     const result = createMassing(points, { height: selectedMassing.height, elevation: selectedMassing.elevationOffset ?? 0 }, selectedMassing.layerId);
     if ("error" in result) { setActionMessage(result.error); return; }
     const { position, width, depth } = result.entity;
-    const updated = { ...selectedMassing, points, position, width, depth };
+    const updated = { ...selectedMassing, points, position, width, depth, rotation: 0 };
     patchMassing(curved ? withMassingControls(updated, nextControls) : updated);
-    store.updateBim(selectedMassing.id, { quantity: footprintArea(points) * selectedMassing.height });
+    setActionMessage(null);
   }
 
   useEffect(() => {
@@ -224,6 +259,15 @@ export function StudioShell() {
   }, [activeTool, setTool]);
 
   function chooseTool(tool: CadTool) {
+    setActionMessage(null);
+    if (tool === "building-outline" && viewMode !== "2d") {
+      setFootprintUse("building"); startMassing("massing-polygon"); return;
+    }
+    if (tool === "plant" && drawing3d && PLANT_CATALOG[0]) {
+      const first = PLANT_CATALOG[0];
+      chooseCatalog({ kind: "plant", id: first.id, name: first.commonName });
+      return;
+    }
     setWalkMode(false);
     setEditMassing(false);
     setFacade(null);
@@ -231,7 +275,7 @@ export function StudioShell() {
     if (tool !== "line") setLinePreset(null);
     setTool(tool);
     if (viewMode !== "2d" && viewMode !== "split" &&
-      !(viewMode === "3d" && ["select", "move", "pan", "line", "rectangle", "circle", "wall", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(tool))) setViewMode("2d");
+      !(viewMode === "3d" && ["select", "move", "pan", "line", "polyline", "polygon", "ellipse", "rectangle", "circle", "wall", "wall-chain", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(tool))) setViewMode("2d");
     setWorkspace(null);
   }
 
@@ -241,6 +285,7 @@ export function StudioShell() {
     setFacade(null);
     setLinePreset(null);
     setPlacement(item);
+    setActionMessage(null);
     setTool("catalog-place");
     if (viewMode !== "2d" && viewMode !== "split" && viewMode !== "3d") setViewMode("2d");
     setWorkspace(null);
@@ -288,7 +333,7 @@ export function StudioShell() {
     if (result.wallHeight) store.updateEntity(result.wallHeight.id, { height: result.wallHeight.height }, "Wandhöhe für Öffnung angepasst");
     const offset = viewMode === "3d" && Number.isFinite(massing.elevation) ? Math.min(200, Math.max(-50, massing.elevation)) : 0;
     store.addEntityWithBim({ ...result.entity, elevationOffset: result.entity.elevationOffset ?? offset }, result.bim, `${placement.name} platziert`);
-    setActionMessage(`${placement.name} platziert`);
+    setActionMessage(null);
   }
 
   useEffect(() => {
@@ -344,6 +389,7 @@ export function StudioShell() {
     const depth = Math.min(200, Math.max(3, Number(newProjectDepth) || 15));
     createProject({ name: newProjectName, width, depth, createProperty, terrainEnabled });
     setNewProjectOpen(false);
+    setWalkMode(false); setEditMassing(false); setFacade(null); setMassing({ height: 3.2, elevation: 0 }); setFootprintUse("building");
     setActionMessage(`${newProjectName.trim() || "Neues Gartenprojekt"} · ${width} × ${depth} m erstellt`);
   }
 
@@ -403,7 +449,7 @@ export function StudioShell() {
           <BrandLogo />
           <div className="viewSwitch">
             {(["2d", "3d", "front", "side", "split"] as const).map(mode => (
-              <button key={mode} type="button" className={viewMode === mode ? "active" : ""} onClick={() => setViewMode(mode)}>
+              <button key={mode} type="button" className={viewMode === mode ? "active" : ""} aria-pressed={viewMode === mode} onClick={() => switchView(mode)}>
                 {mode === "split" ? "2D + 3D" : mode === "front" ? "Front" : mode === "side" ? "Seite" : mode.toUpperCase()}
               </button>
             ))}
@@ -417,55 +463,54 @@ export function StudioShell() {
             className={workspace === id ? "active" : ""} onClick={() => setWorkspace(workspace === id ? null : id)}>{label}</button>)}
           <button type="button" disabled={!store.isHydrated} onClick={() => { setWorkspace(null); setStructuralOpen(true); }}>Statik &amp; Tragwerk</button>
         </nav>
-        <div className="massingRibbon">
-          <div className="massingTools" aria-label="Baukörper in 3D zeichnen">
-            <label>Zeichnen als<select value={footprintUse} onChange={e => setFootprintUse(e.target.value as typeof footprintUse)}>
-              <option value="building">Baukörper</option><option value="terrace">Terrasse</option><option value="bed">Beet</option><option value="water">Wasser</option><option value="path">Wegfläche</option>
-            </select></label>
-            <button type="button" className={activeTool === "massing-polygon" ? "active" : ""} onClick={() => startMassing("massing-polygon")}>▱ Freier Umriss</button>
-            <button type="button" className={activeTool === "massing-ellipse" ? "active" : ""} onClick={() => startMassing("massing-ellipse")}>⬭ Rundform</button>
-            <button type="button" className={activeTool === "massing-curve" ? "active" : ""} onClick={() => startMassing("massing-curve")}>∿ Freie Kurve</button>
-            <button type="button" className={activeTool === "massing-wall" ? "active" : ""} onClick={() => startMassing("massing-wall")}>▥ Innenwand</button>
-            <button type="button" className={activeTool === "massing-beam" ? "active" : ""} onClick={() => startMassing("massing-beam")}>Träger</button>
-            <button type="button" className={activeTool === "massing-column" ? "active" : ""} onClick={() => startMassing("massing-column")}>Stütze</button>
-            <label>Breite (m)<input type="number" min="0.05" max="10" step="0.05" value={sectionWidth} onChange={e => setSectionWidth(Number(e.target.value))} /></label>
-            <label>Querschnitt h (m)<input type="number" min="0.05" max="10" step="0.05" value={sectionDepth} onChange={e => setSectionDepth(Number(e.target.value))} /></label>
-            <label>Höhe (m)<input type="number" min="0.1" max="1000" step="0.1" value={massing.height} onChange={e => setMassing(s => ({ ...s, height: Number(e.target.value) }))} /></label>
-            <label>Unterkante (m)<input type="number" min="-1000" max="1000" step="0.1" value={massing.elevation} onChange={e => setMassing(s => ({ ...s, elevation: Number(e.target.value) }))} /></label>
-            <button type="button" disabled={!selectedMassing} onClick={() => selectedMassing && setMassing(s => ({ ...s, elevation: (selectedMassing.elevationOffset ?? 0) + selectedMassing.height }))}>Auf Auswahl stapeln</button>
-            <button type="button" aria-pressed={!showMassingRoofs} onClick={() => setShowMassingRoofs(v => !v)}>{showMassingRoofs ? "Dach ausblenden" : "Dach einblenden"}</button>
-            <button type="button" aria-pressed={editMassing} onClick={() => { setEditMassing(v => !v); setTool("select"); setViewMode("3d"); }}>Ecken bearbeiten</button>
-            <button type="button" aria-pressed={walkMode} onClick={() => { setWalkMode(v => !v); setEditMassing(false); setTool("select"); setViewMode("3d"); }}>{walkMode ? "Rundgang beenden" : "Innenrundgang"}</button>
-            <button type="button" onClick={() => { setEditMassing(false); chooseTool("select"); setActionMessage(null); }}>Zeichnen beenden</button>
+        <div className="ribbonTools" aria-label="Schnellwerkzeuge">
+          <div className="toolGroup">
+            {tools.filter(t => quickTools.includes(t.id)).map(tool => <button key={tool.id} type="button" title={tool.label}
+              aria-pressed={!walkMode && !editMassing && activeTool === tool.id} onClick={() => chooseTool(tool.id)}>{tool.label}</button>)}
           </div>
+          <div className="toolGroup" aria-label="Baukörper in 3D zeichnen">
+            {buildingTools.map(([id, label]) => <button key={id} type="button" aria-pressed={activeTool === id}
+              onClick={() => startMassing(id)}>{label}</button>)}
+          </div>
+          <button type="button" disabled={!canEdit} onClick={() => { store.duplicateSelected(); chooseTool("select"); }}>Duplizieren</button>
+          <button type="button" disabled={!canEdit} onClick={() => { store.deleteSelected(); chooseTool("select"); }}>Löschen</button>
+            <button type="button" disabled={!canUndo} onClick={undo} title="Strg/Cmd + Z">↶ Rückgängig</button>
+            <button type="button" disabled={!canRedo} onClick={redo} title="Strg/Cmd + Umschalt + Z">↷ Wiederholen</button>
         </div>
+        <div className="massingTools">
+          {isFootprint && <label>Zeichnen als<select value={footprintUse} onChange={e => setFootprintUse(e.target.value as typeof footprintUse)}>
+            {Object.entries(footprintLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select></label>}
+          {section && <>
+            <Metric name="Breite (m)" min={.05} max={10} value={sectionWidth} onCommit={setSectionWidth} />
+            <Metric name={activeTool === "massing-beam" ? "Querschnitt h (m)" : "Tiefe (m)"} min={.05} max={10} value={sectionDepth} onCommit={setSectionDepth} />
+          </>}
+          {activeMassing && activeTool !== "massing-beam" && (!isFootprint || footprintUse === "building") &&
+            <Metric name="Höhe (m)" min={.1} max={activeTool === "massing-column" ? 200 : 1000} value={massing.height} onCommit={height => setMassing(s => ({ ...s, height }))} />}
+          {(activeMassing || placement) && <Metric name="Unterkante (m)" min={-50} max={200} value={massing.elevation} onCommit={elevation => setMassing(s => ({ ...s, elevation }))} />}
+          {activeMassing && selectedMassing && <button type="button" onClick={() => setMassing(s => ({ ...s, elevation: (selectedMassing.elevationOffset ?? 0) + selectedMassing.height }))}>Auf Auswahl zeichnen</button>}
+          {activeMassing && <button type="button" onClick={() => chooseTool("select")}>Zeichnen beenden</button>}
+          {activeTool === "line" && <LinePurposeSelect value={linePreset} onChange={chooseLinePurpose} />}
+          {!activeMassing && activeTool !== "line" && <>
         <div className="massingQuickPlace">
-          <label>Innenraum &amp; Garten<select value={quickObject} onChange={e => {
-            const value = e.target.value; setQuickObject(value);
-            if (!value) return;
+          <label><select aria-label="Innenraum und Garten" value={placement ? `${placement.kind}:${placement.id}` : ""} onChange={e => {
+            const value = e.target.value;
+            if (!value) { chooseTool("select"); return; }
             const [kind, id] = value.split(":");
             if (kind === "plant") { const p = PLANT_CATALOG.find(x => x.id === id); if (p) chooseCatalog({ kind: "plant", id, name: p.commonName }); }
             else { const o = OBJECT_CATALOG.find(x => x.id === id); if (o) chooseCatalog({ kind: "object", id, name: o.name }); }
             setViewMode("3d"); setWalkMode(false);
           }}>
-            <option value="">Objekt zum Platzieren wählen</option>
+            <option value="">Möbel &amp; Garten</option>
             <optgroup label="Innenraum">{OBJECT_CATALOG.filter(o => !o.hostRequired && ["Wohnen", "Schlafen", "Küche", "Bad", "Büro"].includes(o.category)).map(o => <option key={o.id} value={`object:${o.id}`}>{o.name}</option>)}</optgroup>
             <optgroup label="Außenraum">{OBJECT_CATALOG.filter(o => !o.hostRequired && ["Sitzmöbel", "Wasser", "Beleuchtung", "Freizeit", "Ausstattung"].includes(o.category)).map(o => <option key={o.id} value={`object:${o.id}`}>{o.name}</option>)}</optgroup>
             <optgroup label="Pflanzen">{PLANT_CATALOG.map(p => <option key={p.id} value={`plant:${p.id}`}>{p.commonName}</option>)}</optgroup>
           </select></label>
-          <button type="button" onClick={() => { setQuickObject(""); chooseTool("select"); }}>Platzieren beenden</button>
         </div>
-        <div className="ribbonTools" aria-label="Schnellwerkzeuge">
-          <LinePurposeSelect value={linePreset} onChange={chooseLinePurpose} />
-          {tools.filter(tool => quickTools.includes(tool.id)).map(tool => (
-            <button key={tool.id} type="button" title={tool.label} className={activeTool === tool.id ? "active" : ""} onClick={() => chooseTool(tool.id)}>
-              <span className="toolIcon">{tool.icon}</span> {tool.label}
-            </button>
-          ))}
-          <button type="button" disabled={!selectedIds.length} onClick={() => { store.duplicateSelected(); chooseTool("select"); setActionMessage("Auswahl dupliziert"); }}>⧉ Duplizieren</button>
+            <button type="button" aria-pressed={!showMassingRoofs} onClick={() => setShowMassingRoofs(v => !v)}>{showMassingRoofs ? "Dach ausblenden" : "Dach einblenden"}</button>
+            <button type="button" aria-pressed={walkMode} onClick={() => { chooseTool("select"); setWalkMode(!walkMode); setViewMode("3d"); }}>{walkMode ? "Rundgang beenden" : "Innenrundgang"}</button>
+          </>}
           <div className="cadControlRow">
-            <button type="button" disabled={!canUndo} onClick={undo} title="Strg/Cmd + Z">↶ Rückgängig</button>
-            <button type="button" disabled={!canRedo} onClick={redo} title="Strg/Cmd + Umschalt + Z">↷ Wiederholen</button>
             <button type="button" className={gridVisible ? "toggleOn" : ""} onClick={toggleGrid}>Raster</button>
             <button type="button" className={snapEnabled ? "toggleOn" : ""} onClick={toggleSnap}>Objektfang</button>
             <button type="button" className={orthogonalMode ? "toggleOn" : ""} onClick={toggleOrthogonalMode}>ORTHO</button>
@@ -476,13 +521,13 @@ export function StudioShell() {
                 {layers.filter(layer => layer.id === activeLayerId || (!layer.locked && layer.visible)).map(layer => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
               </select>
             </label>
-            <button type="button" onClick={() => setWorkspace(workspace === "project" ? null : "project")}>Projektdatei</button>
           </div>
         </div>
-        {selectedMassing && <div className="massingSelection" aria-label="Baukörper bearbeiten">
-          <strong>Baukörper</strong>
-          <label>Höhe (m)<input type="number" min="0.1" max="1000" step="0.1" value={selectedMassing.height} onChange={e => { const n = Number(e.target.value); if (n >= .1 && n <= 1000) patchMassing({ height: n }); }} /></label>
-          <label>Unterkante (m)<input type="number" min="-1000" max="1000" step="0.1" value={selectedMassing.elevationOffset ?? 0} onChange={e => { const n = Number(e.target.value); if (Math.abs(n) <= 1000) patchMassing({ elevationOffset: n }); }} /></label>
+        {selectedMassing && canEdit && !activeMassing && !placement && !walkMode && <div className="massingSelection" aria-label="Baukörper bearbeiten">
+          <button type="button" aria-pressed={editMassing} onClick={() => { chooseTool("select"); setEditMassing(!editMassing); setViewMode("3d"); }}>Ecken bearbeiten</button>
+          <button type="button" disabled={(selectedMassing.elevationOffset ?? 0) + selectedMassing.height > 200} onClick={() => { chooseTool("select"); store.stackStorey(); }}>Geschoss kopieren</button>
+          <Metric name="Höhe (m)" min={.1} max={1000} value={selectedMassing.height} onCommit={height => patchMassing({ height })} />
+          <Metric name="Unterkante (m)" min={-50} max={200} value={selectedMassing.elevationOffset ?? 0} onCommit={elevationOffset => patchMassing({ elevationOffset })} />
           <label>Fassade<select value={String(selectedMassing.metadata?.massingFacade ?? "solid")} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingFacade: e.target.value } })}>
             <option value="solid">Massiv</option><option value="ribbon">Fensterbänder</option><option value="glazed">Glasfassade</option><option value="windows">Einzelfenster</option><option value="classic">Klassisch · Gesimse</option>
           </select></label>
@@ -502,6 +547,8 @@ export function StudioShell() {
           <label><input type="checkbox" checked={selectedMassing.metadata?.massingRoof !== false} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingRoof: e.target.checked } })} /> Dach</label>
           <label>Farbe<input type="color" value={selectedMassing.fillColor ?? "#d8d1ca"} onChange={e => patchMassing({ fillColor: e.target.value })} /></label>
         </div>}
+        <div className="canvasCommands" ref={setCadHost} />
+        <div className="canvasCommands" ref={setCommandHost} />
         {(placement || actionMessage) && <div className="ribbonStatus" role="status" aria-live="polite">
           {placement && <><strong>{placement.name}</strong> · {placement.kind === "material" ? "Objekt anklicken" : "In die Ansicht klicken · mehrfach platzieren"}
             <button type="button" onClick={() => chooseTool("select")}>Beenden</button></>}
@@ -512,17 +559,21 @@ export function StudioShell() {
             <button type="button" aria-label="Werkzeugbereich schließen" onClick={() => setWorkspace(null)}>× Schließen</button></div>
           <div hidden={workspace !== "architecture"}>
             <FacadeTools active={Boolean(facade)} onCancel={() => chooseTool("select")} onStart={(settings, side) => {
-              setFacade({ settings, side }); setPlacement(null); setLinePreset(null); setTool("catalog-place");
+              setWalkMode(false); setEditMassing(false); setFacade({ settings, side }); setPlacement(null); setLinePreset(null); setTool("catalog-place");
               setViewMode("3d"); setWorkspace(null); setActionMessage("Fassadenmodus: Wand in 3D anklicken.");
             }} />
-            <ArchitectureStudio onUseCanvas={() => setWorkspace(null)} />
+            <ArchitectureStudio onDraw={chooseTool} onUseCanvas={() => { setWalkMode(false); setEditMassing(false); setWorkspace(null); }} />
           </div>
           <div hidden={workspace !== "catalog"}><StudioCatalog onChoose={chooseCatalog} /></div>
           <div hidden={workspace !== "cad"}>
             <div className="ribbonToolList">{tools.map(tool => <button key={tool.id} type="button" onClick={() => chooseTool(tool.id)}>{tool.icon} {tool.label}</button>)}</div>
+            <LinePurposeSelect value={linePreset} onChange={chooseLinePurpose} />
             <ProfessionalCadPanel /><LayerDimensionPanel /><AdvancedModifyPanel /><DetailToolsPanel />
           </div>
           <div hidden={workspace !== "landscape"}>
+            <h3>Freie Fläche direkt in 3D</h3>
+            <div className="ribbonToolList">{(["terrace", "bed", "water", "path"] as const).map(kind =>
+              <button key={kind} type="button" onClick={() => { setFootprintUse(kind); startMassing("massing-polygon"); }}>{footprintLabels[kind]} nach Umriss</button>)}</div>
             <LandscapeTools onDraw={chooseTool} onPlant={chooseCatalog} /><TerrainPanel /><PlantIntelligencePanel />
           </div>
           <div hidden={workspace !== "visual"}><RenderSettingsPanel /><GardenDesignerPanel /><GardenAI /></div>
@@ -541,10 +592,10 @@ export function StudioShell() {
         </div>
       </header>
 
-      <section className="studioGrid">
+      <section className="studioGrid" onPointerDownCapture={() => { if (workspace) setWorkspace(null); }}>
         <div className={`workspace view-${viewMode}`}>
-          {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} onCatalogPlace={placeCatalog} linePreset={linePreset} onLinearPlace={placeLinear} />}
-          {(viewMode === "3d" || viewMode === "split") && <ThreeViewport key={`three-${projectId}`}
+          {(viewMode === "2d" || viewMode === "split") && <CadCanvas commandHost={cadHost} key={`cad-${projectId}`} onCatalogPlace={placeCatalog} linePreset={linePreset} onLinearPlace={placeLinear} />}
+          {(viewMode === "3d" || viewMode === "split") && <ThreeViewport commandHost={commandHost} footprintLabel={footprintLabels[footprintUse]} key={`three-${projectId}`}
             linePreset={linePreset} onLinearPlace={placeLinear} onCatalogPlace={placeCatalog} massingSettings={massing} onMassingPlace={placeMassing}
             onMassingWall={placeMassingWall} onStructuralPlace={placeStructural} showMassingRoofs={showMassingRoofs} editMassing={editMassing} onMassingVertex={moveMassingVertex} walkMode={walkMode} />}
           {viewMode === "front" && <ElevationViewport direction="front" />}

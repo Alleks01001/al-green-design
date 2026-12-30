@@ -1,17 +1,21 @@
-import { makeId } from "./geometry";
+import { makeId, transformEntityAround } from "./geometry";
 import type { BimProperties, CadEntity, Vec2 } from "@/types/domain";
 
 export type MassingSettings = { height: number; elevation: number };
 
-export function snapMassingPoint(point: Vec2, entities: CadEntity[], grid: boolean, orthogonal: boolean, previous?: Vec2): Vec2 {
+export function snapMassingPoint(point: Vec2, entities: CadEntity[], grid: boolean, orthogonal: boolean, previous?: Vec2, step = .1, objectSnap = grid): Vec2 {
   let result = { ...point };
-  if (grid) {
+  if (grid && step > 0) {
+    const align = (n: number) => Number((Math.round(n / step) * step).toFixed(6));
+    result = { x: align(point.x), y: align(point.y) };
+  }
+  if (objectSnap) {
     let nearest: Vec2 | undefined, distance = .3;
     for (const entity of entities) if (entity.visible) for (const p of entity.points) {
       const d = Math.hypot(p.x - point.x, p.y - point.y);
       if (d < distance) { nearest = p; distance = d; }
     }
-    result = nearest ? { ...nearest } : { x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 };
+    if (nearest) result = { ...nearest };
   }
   if (orthogonal && previous) {
     if (Math.abs(result.x - previous.x) >= Math.abs(result.y - previous.y)) result.y = previous.y;
@@ -39,10 +43,29 @@ export function curvedFootprint(points: Vec2[], steps = 8): Vec2[] {
 export function massingControls(entity: CadEntity): Vec2[] {
   try {
     const value = JSON.parse(String(entity.metadata?.massingControls ?? "null"));
-    if (Array.isArray(value) && value.length >= 3 && value.length <= 60 && value.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)))
+    if (Array.isArray(value) && value.length >= 3 && value.length <= 60 && value.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y))) {
+      // The sampled outline is in world space, including after mirror/scale/rotate.
+      if (entity.points.length === value.length * 8) return entity.points.filter((_, i) => i % 8 === 0);
       return value.map(p => ({ x: p.x + entity.position.x, y: p.y + entity.position.y }));
+    }
   } catch { /* Older straight-edged models have no control points. */ }
   return entity.points;
+}
+
+// Inspector dimensions refer to the unrotated axes. Apply the edit to real CAD
+// vertices too, so both viewports and the saved footprint agree with the fields.
+export function editFootprint(entity: CadEntity, patch: Partial<CadEntity>): CadEntity {
+  const updated = { ...entity, ...patch };
+  if (patch.points || !entity.points.length || (!patch.position && patch.rotation === undefined &&
+      patch.width === undefined && patch.depth === undefined)) return updated;
+  const local = transformEntityAround(entity, entity.position, { rotationDegrees: -entity.rotation });
+  const world = transformEntityAround(local, entity.position, {
+    scaleX: entity.width > 0 ? updated.width / entity.width : 1,
+    scaleY: entity.depth > 0 ? updated.depth / entity.depth : 1,
+    rotationDegrees: updated.rotation,
+    translate: { x: updated.position.x - entity.position.x, y: updated.position.y - entity.position.y }
+  });
+  return { ...updated, points: world.points };
 }
 
 export function withMassingControls(entity: CadEntity, controls: Vec2[]): CadEntity {

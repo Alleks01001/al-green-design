@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { useProjectStore } from "@/stores/projectStore";
@@ -12,7 +13,7 @@ import { addMassingFacade } from "./massingFacade";
 import { addMassingRoof } from "./massingRoof";
 import type { CadEntity, Vec2 } from "@/types/domain";
 import type { LinearCatalogSelection } from "@/core/cad/catalogPlacement";
-import { ellipseFootprint, curvedFootprint, massingControls, snapMassingPoint, type MassingSettings } from "@/core/cad/massing";
+import { createMassing, ellipseFootprint, curvedFootprint, massingControls, snapMassingPoint, type MassingSettings } from "@/core/cad/massing";
 import { makeId } from "@/core/cad/geometry";
 
 function materialDefinition(entity: CadEntity) {
@@ -283,7 +284,13 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
   return true;
 }
 
-export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
+const contourTools = ["massing-polygon", "massing-curve", "polygon", "polyline", "wall-chain"];
+const spanTools = ["massing-ellipse", "massing-wall", "massing-beam", "line", "wall", "rectangle", "circle", "ellipse", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"];
+const linearTools = ["massing-wall", "massing-beam", "line", "wall", "path", "fence", "hedge", "dimension"];
+
+export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
+  commandHost?: HTMLElement | null;
+  footprintLabel?: string;
   linePreset?: LinearCatalogSelection | null;
   onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
   onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
@@ -300,13 +307,31 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
   const cameraStateRef = useRef({ azimuth: Math.atan2(16, 17), elevation: .63, radius: 26 });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [draftCount, setDraftCount] = useState(0);
-  const draftActions = useRef<{ finish: () => void; cancel: () => void } | null>(null);
+  const [dimension, setDimension] = useState("");
+  const draftActions = useRef<{ finish: () => void; cancel: () => void; back: () => void } | null>(null);
+  const draft = useRef<{ tool: string; layer: string; points: Vec2[]; anchor: THREE.Vector3 | null }>({ tool: "", layer: "", points: [], anchor: null });
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode,
-    activeTool, activeLayerId, moveEntities, addEntity, snapEnabled, gridVisible, orthogonalMode } = useProjectStore();
+    activeTool, activeLayerId, moveEntities, addEntity, snapEnabled, gridVisible, gridSize, orthogonalMode, viewMode, undo, redo, deleteSelected, duplicateSelected, setTool } = useProjectStore();
+  const contour = contourTools.includes(activeTool);
+  const span = spanTools.includes(activeTool);
+  const drawing = contour || span || activeTool === "massing-column";
+  const actions = useRef({ setSelectedIds, moveEntities, addEntity, undo, redo, deleteSelected, duplicateSelected });
+  actions.current = { setSelectedIds, moveEntities, addEntity, undo, redo, deleteSelected, duplicateSelected };
   const interaction = useRef({ linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace });
   interaction.current = { linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace };
   const targetRef = useRef(new THREE.Vector3(0, .8, 0));
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
+  const navigation = useRef<(mode: "home" | "in" | "out" | "top") => void>(() => {});
+
+  useEffect(() => {
+    const host = mountRef.current;
+    return () => {
+      rendererRef.current?.dispose();
+      rendererRef.current = null;
+      host?.replaceChildren?.();
+    };
+  }, []);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -316,7 +341,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
     // Initialize before allocating scene resources or registering any listeners.
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
+      renderer = rendererRef.current ??= new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
     } catch (error) {
       console.warn("AL Green: 3D-Renderer konnte nicht initialisiert werden.", error);
       setWebglUnavailable(true);
@@ -348,7 +373,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = renderSettings.exposure;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    mount.appendChild(renderer.domElement);
+    if (renderer.domElement.parentElement !== mount) mount.appendChild(renderer.domElement);
 
     scene.add(new THREE.HemisphereLight(environment.hemiSky, environment.hemiGround, 1.55 * renderSettings.ambientStrength));
     const solarAltitude = Math.max(0.08, Math.sin(((renderSettings.hour - 6) / 12) * Math.PI));
@@ -388,7 +413,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
       terrainMesh.castShadow = true;
       group.add(terrainMesh);
 
-      if (renderSettings.gridVisible3d) {
+      if (renderSettings.gridVisible3d && gridVisible) {
         const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), new THREE.LineBasicMaterial({ color: "#36533b", transparent: true, opacity: 0.16 }));
         wire.position.y = 0.006;
         group.add(wire);
@@ -399,7 +424,9 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
       if (entity.kind === "annotation" && entity.shape !== "line" && entity.shape !== "polyline") continue;
       const selected = selectedIds.includes(entity.id);
       const layerElevation = layerMap.get(entity.layerId)?.elevation ?? 0;
-      const terrainY = elevationAt(terrain, entity.position.x, entity.position.y);
+      // A level floor must stay on the drawing plane when the site slopes.
+      const fixedDatum = entity.metadata?.massing || entity.metadata?.drawingPlane;
+      const terrainY = fixedDatum ? elevationAt(terrain, 0, 0) : elevationAt(terrain, entity.position.x, entity.position.y);
       const baseY = terrainY + layerElevation + (entity.elevationOffset ?? 0);
       const entityGroup = new THREE.Group();
       entityGroup.name = `entity:${entity.id}`;
@@ -440,7 +467,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
         const shape = new THREE.Shape();
         entity.points.forEach((point, index) => index === 0 ? shape.moveTo(point.x, -point.y) : shape.lineTo(point.x, -point.y));
         shape.closePath();
-      const hollow = entity.metadata?.massing === true;
+        const hollow = entity.metadata?.massing === true;
         const slab = (depth: number, y: number) => {
           const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
           geometry.rotateX(-Math.PI / 2);
@@ -453,7 +480,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
           if (showMassingRoofs && entity.metadata?.massingRoof !== false) {
             if (!addMassingRoof(entityGroup, entity, baseY)) slab(thickness, baseY + entity.height - thickness);
           }
-          addMassingFacade(entityGroup, entity, baseY);
+          addMassingFacade(entityGroup, { ...entity, fillColor: materialColor(entity) }, baseY);
         } else slab(Math.max(.1, entity.height), baseY);
         finishEntity(); continue;
       }
@@ -499,9 +526,10 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
       scene.add(ground);
     }
 
-    if (renderSettings.gridVisible3d) {
-      const grid = new THREE.GridHelper(40, 40, "#794556", "#9cb19a");
-      grid.position.y = 0.003;
+    if (renderSettings.gridVisible3d && gridVisible) {
+      const grid = new THREE.GridHelper(40, Math.min(400, Math.round(40 / (gridSize || .5))), "#794556", "#9cb19a");
+      grid.position.y = elevationAt(terrain, 0, 0) + (layerMap.get(activeLayerId)?.elevation ?? 0) +
+        (activeTool?.startsWith("massing-") ? massingSettings?.elevation ?? 0 : 0) + .003;
       (grid.material as THREE.Material).transparent = true;
       (grid.material as THREE.Material).opacity = 0.22;
       scene.add(grid);
@@ -517,17 +545,29 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
     let radius = initialCamera.radius;
     let gesture: "orbit" | "move" | "draw" | "click" | "massing" = "orbit";
     let dragStart: THREE.Vector3 | null = null;
-    let drawStart: THREE.Vector3 | null = null;
+    if (draft.current.tool !== activeTool || draft.current.layer !== activeLayerId) {
+      draft.current = { tool: activeTool, layer: activeLayerId, points: [], anchor: null };
+    }
+    const currentDraft = draft.current;
+    let drawStart = currentDraft.anchor;
+    let pointerId: number | null = null;
+    let startedHere = false;
     let moveIds: string[] = [];
     let movingGroups: { object: THREE.Object3D; origin: THREE.Vector3 }[] = [];
     const preview = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#ffb84d", depthTest: false }));
     preview.visible = false;
     scene.add(preview);
-    let massingPoints: Vec2[] = [];
+    const massingPoints = currentDraft.points;
+    const dots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: "#b11d46", size: 10, sizeAttenuation: false, depthTest: false, transparent: true }));
+    dots.renderOrder = 101;
+    preview.renderOrder = 100;
+    preview.material.transparent = true;
+    preview.material.color.set("#087971");
+    scene.add(dots);
     const handles = new THREE.Group();
     scene.add(handles);
     const editEntity = editMassing && selectedIds.length === 1 ? entities.find(e => e.id === selectedIds[0] && e.metadata?.massing === true && !e.locked && !layerMap.get(e.layerId)?.locked) : undefined;
-    const editY = editEntity ? elevationAt(terrain, editEntity.position.x, editEntity.position.y) + (layerMap.get(editEntity.layerId)?.elevation ?? 0) + (editEntity.elevationOffset ?? 0) + editEntity.height : 0;
+    const editY = editEntity ? elevationAt(terrain, 0, 0) + (layerMap.get(editEntity.layerId)?.elevation ?? 0) + (editEntity.elevationOffset ?? 0) + editEntity.height : 0;
     if (editEntity) {
       const sphere = new THREE.SphereGeometry(Math.max(.12, cameraStateRef.current.radius / 180), 12, 8);
       const material = new THREE.MeshBasicMaterial({ color: "#ffb84d", depthTest: false });
@@ -545,7 +585,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
     if (walking) {
       const selected = entities.find(e => selectedIds.includes(e.id) && e.kind === "building");
       const x = selected?.position.x ?? targetRef.current.x, z = selected?.position.y ?? targetRef.current.z;
-      camera.position.set(x, elevationAt(terrain, x, z) + (selected?.elevationOffset ?? 0) + 1.65, z);
+      camera.position.set(x, (selected?.metadata?.massing ? elevationAt(terrain, 0, 0) : elevationAt(terrain, x, z)) + (layerMap.get(selected?.layerId ?? "")?.elevation ?? 0) + (selected?.elevationOffset ?? 0) + 1.65, z);
       camera.rotation.order = "YXZ";
       camera.rotation.set(walkPitch, walkYaw, 0);
     }
@@ -560,32 +600,88 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
     const walkUp = (e: KeyboardEvent) => walkKey(e, false);
     const walkBlur = () => walkKeys.clear();
     if (walking) { window.addEventListener("keydown", walkDown); window.addEventListener("keyup", walkUp); window.addEventListener("blur", walkBlur); }
-    const massingY = () => (interaction.current.massingSettings?.elevation ?? 0) +
+    const massingY = () => (activeTool?.startsWith("massing-") ? interaction.current.massingSettings?.elevation ?? 0 : 0) +
       (layerMap.get(activeLayerId)?.elevation ?? 0) + elevationAt(terrain, 0, 0);
-    const asPoint = (p: THREE.Vector3): Vec2 => snapMassingPoint({ x: p.x, y: p.z }, entities, snapEnabled || gridVisible, orthogonalMode, massingPoints.at(-1));
-    function showMassing(points: Vec2[], close = false) {
+    const visible = entities.filter(e => e.id !== editEntity?.id && layerMap.get(e.layerId)?.visible !== false);
+    const asPoint = (p: THREE.Vector3, previous?: Vec2): Vec2 =>
+      snapMassingPoint({ x: p.x, y: p.z }, visible, snapEnabled, orthogonalMode && Boolean(previous), previous, gridSize);
+    const closed = activeTool !== "polyline" && activeTool !== "wall-chain";
+    const minCount = closed ? 3 : 2;
+    const validLayer = () => {
+      const layer = layerMap.get(activeLayerId);
+      return layer && !layer.locked && layer.visible;
+    };
+    function showMassing(points: Vec2[], close = false, y = massingY()) {
       const vertices = close && points.length > 2 ? [...points, points[0]] : points;
       preview.geometry.dispose();
-      preview.geometry = new THREE.BufferGeometry().setFromPoints(vertices.map(p => new THREE.Vector3(p.x, massingY() + .025, p.y)));
+      preview.geometry = new THREE.BufferGeometry().setFromPoints(vertices.map(p => new THREE.Vector3(p.x, y + .025, p.y)));
       preview.visible = vertices.length > 1;
     }
+    function outline(points: Vec2[]) {
+      return activeTool === "massing-curve" && points.length >= 3 ? curvedFootprint(points) : points;
+    }
+    function refreshDraft() {
+      if (drawStart) drawStart.y = massingY();
+      currentDraft.anchor = drawStart;
+      const anchors = drawStart ? [asPoint(drawStart)] : massingPoints;
+      dots.geometry.dispose();
+      dots.geometry = new THREE.BufferGeometry().setFromPoints(anchors.map(p => new THREE.Vector3(p.x, massingY() + .025, p.y)));
+      dots.visible = Boolean(anchors.length);
+      showMassing(outline(anchors), closed);
+      setDraftCount(anchors.length);
+      setDimension("");
+    }
+    refreshDraft();
     function cancelMassing() {
-      massingPoints = []; drawStart = null; pointerDown = false; preview.visible = false; setDraftCount(0);
+      massingPoints.length = 0;
+      drawStart = null;
+      pointerDown = false;
+      refreshDraft();
+    }
+    function previousPoint() {
+      massingPoints.pop();
+      drawStart = null;
+      refreshDraft();
     }
     function finishMassing() {
-      const points = activeTool === "massing-curve" ? curvedFootprint(massingPoints) : massingPoints;
-      if (massingPoints.length >= 3 && interaction.current.onMassingPlace?.(points)) cancelMassing();
+      if (!contour || massingPoints.length < minCount || !validLayer()) return;
+      const points = outline(massingPoints.slice());
+      if (activeTool === "polyline" || activeTool === "wall-chain") {
+        const wall = activeTool === "wall-chain";
+        const length = points.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - points[i].x, p.y - points[i].y), 0);
+        const xs = points.map(p => p.x), ys = points.map(p => p.y);
+        actions.current.addEntity({ id: makeId(activeTool), kind: wall ? "wall" : "annotation", shape: "polyline",
+          points, position: { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 },
+          name: wall ? "Wandzug" : "Polylinie", width: wall ? .25 : .05, depth: length, height: wall ? 3 : .05,
+          layerId: activeLayerId, rotation: 0, visible: true, locked: false, metadata: { objectType: wall ? "wall" : "line", drawingPlane: true }
+        }, "In 3D gezeichnet");
+        cancelMassing();
+      } else if (activeTool === "polygon") {
+        const result = createMassing(points, { height: .1, elevation: 0 }, activeLayerId);
+        if ("error" in result) { setDimension(result.error); return; }
+        actions.current.addEntity({ ...result.entity, kind: "surface", name: "Polygon", metadata: { landscapeFootprint: true, drawingPlane: true } }, "Polygon gezeichnet");
+        cancelMassing();
+      } else if (interaction.current.onMassingPlace?.(points)) cancelMassing();
     }
     function massingKey(event: KeyboardEvent) {
-      if (!["massing-polygon", "massing-curve", "massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) return;
-      if (event.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA|BUTTON/.test(event.target.tagName)) return;
-      if (event.key === "Enter") { event.preventDefault(); finishMassing(); }
-      if (event.key === "Escape") cancelMassing();
+      if (event.defaultPrevented || (event.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA|BUTTON/.test(event.target.tagName))) return;
+      const modifier = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (key === "enter" && contour) { event.preventDefault(); finishMassing(); }
+      else if (key === "escape" && drawing) cancelMassing();
+      else if ((key === "backspace" || (modifier && key === "z" && !event.shiftKey)) && (massingPoints.length || drawStart)) {
+        event.preventDefault(); previousPoint();
+      } else if (viewMode === "3d" && modifier && (key === "z" || key === "y")) {
+        event.preventDefault();
+        if (key === "y" || event.shiftKey) actions.current.redo(); else actions.current.undo();
+      } else if (viewMode === "3d" && key === "delete" && !drawing) {
+        event.preventDefault(); actions.current.deleteSelected();
+      } else if (viewMode === "3d" && modifier && key === "d") {
+        event.preventDefault(); actions.current.duplicateSelected();
+      }
     }
-    if (["massing-polygon", "massing-curve", "massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) {
-      draftActions.current = { finish: finishMassing, cancel: cancelMassing };
-      window.addEventListener("keydown", massingKey);
-    }
+    draftActions.current = { finish: finishMassing, cancel: cancelMassing, back: previousPoint };
+    window.addEventListener("keydown", massingKey, true);
 
     function rayAt(event: PointerEvent) {
       const bounds = renderer.domElement.getBoundingClientRect();
@@ -620,71 +716,101 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
       camera.position.set(Math.sin(azimuth) * horizontal, Math.sin(elevation) * radius, Math.cos(azimuth) * horizontal)
         .add(targetRef.current).sub(new THREE.Vector3(0, .8, 0));
       camera.lookAt(targetRef.current);
+      camera.updateMatrixWorld();
       cameraStateRef.current = { azimuth, elevation, radius };
     }
 
+    navigation.current = mode => {
+      if (mode === "home") {
+        azimuth = Math.atan2(16, 17); elevation = .63; radius = 26;
+        targetRef.current.set(0, .8, 0);
+      } else if (mode === "top") {
+        azimuth = 0; elevation = Math.PI / 2 - .001;
+      } else radius = Math.max(2, Math.min(140, radius * (mode === "in" ? .8 : 1.25)));
+      updateCamera();
+    };
+
     function pointerStart(event: PointerEvent) {
-      if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
+      if (pointerDown || event.isPrimary === false || ![0, 1, 2].includes(event.button)) return;
       renderer.domElement.focus({ preventScroll: true });
+      pointerId = event.pointerId;
       pointerDown = true;
-      panning = event.button !== 0 || activeTool === "pan";
       pointerMoved = false;
+      startedHere = false;
+      panning = event.button !== 0 || activeTool === "pan";
       pointerOrigin = { x: event.clientX, y: event.clientY };
-      lastPointer = { x: event.clientX, y: event.clientY };
+      lastPointer = { ...pointerOrigin };
       gesture = "orbit";
-      if (walking) { renderer.domElement.setPointerCapture(event.pointerId); return; }
-      const handleHit = editEntity && !panning ? rayAt(event).intersectObjects(handles.children, false)[0] : undefined;
+      renderer.domElement.setPointerCapture(event.pointerId);
+      if (walking || panning || event.altKey) return;
+      const handleHit = editEntity ? rayAt(event).intersectObjects(handles.children, false)[0] : undefined;
       if (handleHit) {
         vertexIndex = handleHit.object.userData.vertexIndex; vertexPosition = null;
-      } else if (panning) {
-        // Navigation only.
-      } else if (["massing-polygon", "massing-curve", "massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) {
-        gesture = "massing";
-        if (["massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) drawStart = groundAt(event, massingY());
-      } else if (activeTool === "move") {
-        const hit = hitAt(event)?.id ?? "";
-      const entity = entities.find(e => e.id === hit);
-        const locked = !entity || entity.locked || layerMap.get(entity.layerId)?.locked;
-        if (!locked && entity) {
-          moveIds = selectedIds.includes(hit) ? [...selectedIds] : [hit];
-          moveIds = moveIds.filter(id => { const e = entities.find(x => x.id === id); return e && !e.locked && !layerMap.get(e.layerId)?.locked; });
-          dragStart = groundAt(event, elevationAt(terrain, entity.position.x, entity.position.y));
-          if (dragStart) {
-            gesture = "move";
-            movingGroups = group.children.filter(o => moveIds.includes(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
-          }
-        } else gesture = "click";
-      } else if (activeTool === "catalog-place") gesture = "click";
-      else if (activeTool === "select") {
-        const hit = hitAt(event)?.id;
-        const entity = entities.find(e => e.id === hit);
-        if (entity && !entity.locked && !layerMap.get(entity.layerId)?.locked && !event.shiftKey) {
-          moveIds = selectedIds.includes(entity.id) ? [...selectedIds] : [entity.id];
-          moveIds = moveIds.filter(id => { const e = entities.find(x => x.id === id); return e && !e.locked && !layerMap.get(e.layerId)?.locked; });
-          dragStart = groundAt(event, elevationAt(terrain, entity.position.x, entity.position.y));
-          if (dragStart) {
-            gesture = "move";
-            movingGroups = group.children.filter(o => moveIds.includes(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
-          }
-        } else gesture = "orbit";
-      }
-      else if (["line", "wall", "rectangle", "circle", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(activeTool)) {
-        gesture = "draw";
-        if (!drawStart) drawStart = groundAt(event);
-      }
-      else if (activeTool !== "pan") gesture = "click";
-      renderer.domElement.setPointerCapture(event.pointerId);
+      } else if (drawing) {
+        gesture = contour || activeTool === "massing-column" ? "massing" : "draw";
+        if (!validLayer()) { setDimension("Aktiven Layer einblenden und entsperren."); pointerDown = false; return; }
+        if (span && !drawStart) {
+          drawStart = groundAt(event, massingY());
+          startedHere = true;
+          refreshDraft();
+        }
+      } else if (activeTool === "select" || activeTool === "move") {
+        const hit = hitAt(event);
+        const entity = entities.find(e => e.id === hit?.id);
+        const site = entity?.metadata?.objectType === "property-boundary" || entity?.id === "site-1";
+        if (entity && hit && !entity.locked && !layerMap.get(entity.layerId)?.locked && !event.shiftKey &&
+            (!site || activeTool === "move") && !editEntity) {
+          moveIds = (selectedIds.includes(entity.id) ? selectedIds : [entity.id]).filter(id =>
+            visible.some(e => e.id === id && !e.locked && !layerMap.get(e.layerId)?.locked));
+          dragStart = hit.point.clone();
+          gesture = "move";
+          movingGroups = group.children.filter(o => moveIds.includes(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
+        } else if (activeTool === "move") gesture = "click";
+      } else gesture = "click";
+    }
+
+    function previewSpan(point: THREE.Vector3) {
+      if (!drawStart) return;
+      const a = asPoint(drawStart), b = asPoint(point, linearTools.includes(activeTool) ? a : undefined);
+      const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y), length = Math.hypot(dx, dy);
+      if (linearTools.includes(activeTool)) showMassing([a, b]);
+      else if (activeTool === "circle") {
+        showMassing(ellipseFootprint({ x: a.x - length, y: a.y - length }, { x: a.x + length, y: a.y + length }), true);
+      } else if (activeTool === "massing-ellipse" || activeTool === "ellipse") showMassing(ellipseFootprint(a, b), true);
+      else showMassing([a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], true);
+      setDimension(linearTools.includes(activeTool) ? length.toFixed(2) + " m" : activeTool === "circle" ? "R " + length.toFixed(2) + " m" : dx.toFixed(2) + " × " + dy.toFixed(2) + " m");
+    }
+
+    function nearFirst(event: PointerEvent) {
+      if (!closed || massingPoints.length < 3) return false;
+      const first = massingPoints[0];
+      const p = new THREE.Vector3(first.x, massingY(), first.y).project(camera);
+      const bounds = renderer.domElement.getBoundingClientRect();
+      return Math.hypot(bounds.left + (p.x + 1) * bounds.width / 2 - event.clientX,
+        bounds.top + (1 - p.y) * bounds.height / 2 - event.clientY) < (event.pointerType === "touch" ? 18 : 10);
     }
 
     function pointerMove(event: PointerEvent) {
-      if ((activeTool === "massing-polygon" || activeTool === "massing-curve") && massingPoints.length) {
-        const point = groundAt(event, massingY());
-        if (point) { const points = [...massingPoints, asPoint(point)]; showMassing(activeTool === "massing-curve" && points.length >= 3 ? curvedFootprint(points) : points); }
+      if (event.isPrimary === false || (pointerDown && event.pointerId !== pointerId)) return;
+      if (!panning && (!pointerDown || gesture === "massing" || gesture === "draw")) {
+        const last = massingPoints.at(-1);
+        if (contour && last) {
+          const point = groundAt(event, massingY());
+          if (point) {
+            const close = nearFirst(event);
+            const next = close ? massingPoints[0] : asPoint(point, last);
+            showMassing(outline(close ? massingPoints : [...massingPoints, next]), close || activeTool === "massing-curve");
+            setDimension(close ? "Zum Schließen tippen" : Math.hypot(next.x - last.x, next.y - last.y).toFixed(2) + " m");
+          }
+        } else if (span && drawStart) {
+          const point = groundAt(event, drawStart.y);
+          if (point) previewSpan(point);
+        }
       }
       if (!pointerDown) return;
       const dx = event.clientX - lastPointer.x;
       const dy = event.clientY - lastPointer.y;
-      if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) > 4) pointerMoved = true;
+      if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) > (event.pointerType === "touch" ? 10 : 4)) pointerMoved = true;
       lastPointer = { x: event.clientX, y: event.clientY };
       if (!pointerMoved) return;
       if (walking) {
@@ -695,12 +821,10 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
         const point = groundAt(event, editY);
         if (point) {
           vertexPosition = asPoint(point);
-          handles.children[vertexIndex].position.set(point.x, editY + .02, point.z);
+          handles.children[vertexIndex].position.set(vertexPosition.x, editY + .02, vertexPosition.y);
           if (editEntity) {
-            preview.geometry.dispose();
-            const pts = editEntity.points.map((p, i) => i === vertexIndex ? vertexPosition! : p);
-            preview.geometry = new THREE.BufferGeometry().setFromPoints([...pts, pts[0]].map(p => new THREE.Vector3(p.x, editY + .025, p.y)));
-            preview.visible = true;
+            const pts = massingControls(editEntity).map((p, i) => i === vertexIndex ? vertexPosition! : p);
+            showMassing(editEntity.metadata?.massingControls ? curvedFootprint(pts) : pts, true, editY);
           }
         }
         return;
@@ -711,26 +835,9 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
         targetRef.current.addScaledVector(right, -dx * radius * .0018).addScaledVector(forward, -dy * radius * .0018);
         updateCamera(); return;
       }
-      if (gesture === "massing" && ["massing-ellipse", "massing-wall", "massing-beam"].includes(activeTool) && drawStart) {
-        const point = groundAt(event, massingY());
-        if (point) {
-          if (activeTool === "massing-ellipse") showMassing(ellipseFootprint(asPoint(drawStart), asPoint(point)), true);
-          else showMassing([asPoint(drawStart), asPoint(point)]);
-        }
-        return;
-      }
       if (gesture === "move" && dragStart) {
         const point = groundAt(event, dragStart.y);
         if (point) for (const item of movingGroups) item.object.position.copy(item.origin).add(new THREE.Vector3(point.x - dragStart.x, 0, point.z - dragStart.z));
-        return;
-      }
-      if (gesture === "draw" && drawStart) {
-        const point = groundAt(event, drawStart.y);
-        if (point) {
-          preview.geometry.dispose();
-          preview.geometry = new THREE.BufferGeometry().setFromPoints([drawStart, point]);
-          preview.visible = true;
-        }
         return;
       }
       if (gesture !== "orbit") return;
@@ -739,38 +846,43 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
       updateCamera();
     }
 
+    function restoreVertex() {
+      if (vertexIndex !== null && editEntity) {
+        const p = massingControls(editEntity)[vertexIndex];
+        handles.children[vertexIndex].position.set(p.x, editY + .02, p.y);
+      }
+      vertexIndex = null; vertexPosition = null; preview.visible = false;
+    }
+
     function pointerEnd(event: PointerEvent) {
-      if (!pointerDown) return;
+      if (!pointerDown || event.pointerId !== pointerId) return;
       pointerDown = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
       if (walking) return;
       if (vertexIndex !== null) {
         const index = vertexIndex, point = vertexPosition;
-        vertexIndex = null; vertexPosition = null; preview.visible = false;
+        restoreVertex();
         if (point) interaction.current.onMassingVertex?.(index, point);
         return;
       }
       if (panning) { panning = false; return; }
       if (gesture === "massing") {
         const point = groundAt(event, massingY());
-        if (!point) return;
-        if ((activeTool === "massing-beam" || activeTool === "massing-column") && drawStart) {
-          const start = asPoint(drawStart), end = asPoint(point);
-          drawStart = null; preview.visible = false;
-          interaction.current.onStructuralPlace?.(activeTool === "massing-beam" ? "beam" : "column", start, end);
-        } else if (activeTool === "massing-wall" && drawStart) {
-          const start = asPoint(drawStart), end = asPoint(point);
-          drawStart = null; preview.visible = false;
-          if (Math.hypot(end.x - start.x, end.y - start.y) >= .02) interaction.current.onMassingWall?.(start, end);
-        } else if (activeTool === "massing-ellipse" && drawStart) {
-          const points = ellipseFootprint(asPoint(drawStart), asPoint(point));
-          drawStart = null; preview.visible = false;
-          if (points.length) interaction.current.onMassingPlace?.(points);
-        } else if ((activeTool === "massing-polygon" || activeTool === "massing-curve") && !pointerMoved && massingPoints.length < (activeTool === "massing-curve" ? 60 : 512)) {
-          const next = asPoint(point), last = massingPoints[massingPoints.length - 1];
-          if (last && Math.hypot(next.x - last.x, next.y - last.y) < .02) return;
-          massingPoints.push(next); setDraftCount(massingPoints.length); showMassing(massingPoints);
+        if (!point) { setDimension("Unterhalb des Horizonts zeichnen."); return; }
+        if (activeTool === "massing-column") {
+          interaction.current.onStructuralPlace?.("column", asPoint(point));
+          return;
         }
+        const next = asPoint(point, massingPoints.at(-1)), last = massingPoints.at(-1);
+        if (nearFirst(event) || (closed && massingPoints.length >= 3 && Math.hypot(next.x - massingPoints[0].x, next.y - massingPoints[0].y) < .01)) {
+          finishMassing(); return;
+        }
+        if (last && Math.hypot(next.x - last.x, next.y - last.y) < .02) return;
+        if (massingPoints.length >= (activeTool === "massing-curve" ? 60 : 512)) {
+          setDimension("Punktgrenze erreicht – jetzt abschließen."); return;
+        }
+        massingPoints.push(next);
+        refreshDraft();
         return;
       }
       if (gesture === "move" && dragStart) {
@@ -778,36 +890,53 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
         const ids = [...moveIds];
         const delta = end ? { x: end.x - dragStart.x, y: end.z - dragStart.z } : null;
         resetGesture();
-        if (pointerMoved && delta) { setSelectedIds(ids); moveEntities(ids, delta, "In 3D verschoben"); }
-        else setSelectedIds(ids);
+        actions.current.setSelectedIds(ids);
+        if (pointerMoved && delta) actions.current.moveEntities(ids, delta, "In 3D verschoben");
         return;
       }
       if (gesture === "draw") {
-        const point = groundAt(event, drawStart?.y ?? 0);
-        if (!point) return;
-        if (!drawStart) { drawStart = point.clone(); return; }
-        if (!pointerMoved && Math.hypot(point.x - drawStart.x, point.z - drawStart.z) < .02) return;
-        const start = { x: drawStart.x, y: drawStart.z }, end = { x: point.x, y: point.z };
-        if (Math.hypot(end.x - start.x, end.y - start.y) < .02) return;
-        drawStart = null; preview.visible = false;
+        const point = groundAt(event, massingY());
+        if (!point || !drawStart) { setDimension("Unterhalb des Horizonts zeichnen."); return; }
+        if (startedHere && !pointerMoved && Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < (event.pointerType === "touch" ? 10 : 4)) return;
+        const start = asPoint(drawStart), end = asPoint(point, linearTools.includes(activeTool) ? start : undefined);
+        if (Math.hypot(end.x - start.x, end.y - start.y) < .02) { setDimension("Endpunkt weiter entfernt setzen."); return; }
+        if (!linearTools.includes(activeTool) && activeTool !== "circle" && (Math.abs(end.x - start.x) < .01 || Math.abs(end.y - start.y) < .01)) {
+          setDimension("Zweite Ecke diagonal setzen."); return;
+        }
+        if (activeTool === "massing-ellipse") {
+          if (interaction.current.onMassingPlace?.(ellipseFootprint(start, end))) cancelMassing();
+          return;
+        }
+        cancelMassing();
+        if (activeTool === "massing-wall") { interaction.current.onMassingWall?.(start, end); return; }
+        if (activeTool === "massing-beam") { interaction.current.onStructuralPlace?.("beam", start, end); return; }
         if (activeTool === "line" && interaction.current.linePreset && interaction.current.onLinearPlace) {
           interaction.current.onLinearPlace(interaction.current.linePreset, start, end);
         } else {
           const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
-          const linear = ["line", "wall", "path", "fence", "hedge", "dimension"].includes(activeTool);
+          const linear = linearTools.includes(activeTool);
+          const preset = ({
+            wall: ["Wand", .25, 3, "mat-concrete"], hedge: ["Hecke", .55, 1.5, "mat-lawn"],
+            fence: ["Zaun", .1, 1.3, "mat-thermowood"], path: ["Weg", 1.2, .08, "mat-paving"],
+            terrace: ["Terrasse", 0, .16, "mat-natural-stone"], bed: ["Beet", 0, .35, "mat-soil"],
+            pool: ["Pool", 0, 1.4, "mat-water"], water: ["Wasserfläche", 0, .18, "mat-water"],
+            stairs: ["Treppe", 0, Math.max(.45, Math.abs(dy) * .25), "mat-natural-stone"],
+            line: ["CAD-Linie", .04, .02], dimension: ["Maß " + length.toFixed(2) + " m", .04, .02],
+            circle: ["Kreis", 0, .08], ellipse: ["Ellipse", 0, .08], rectangle: ["Rechteck", 0, .08]
+          } as Record<string, [string, number, number, string?]>)[activeTool];
           const kind = activeTool === "wall" || activeTool === "fence" || activeTool === "hedge" ? "wall"
             : activeTool === "path" ? "path" : activeTool === "water" || activeTool === "pool" ? "water"
-            : activeTool === "line" || activeTool === "dimension" ? "annotation" : "surface";
+            : activeTool === "line" || activeTool === "dimension" ? "annotation" : activeTool === "stairs" ? "building" : "surface";
           const width = Math.max(.02, Math.abs(dx)), depth = Math.max(.02, Math.abs(dy));
-          addEntity({ id: makeId(activeTool), kind, shape: linear ? "line" : activeTool === "circle" ? "circle" : "rectangle",
-            name: activeTool === "wall" ? "Wand" : activeTool === "line" ? "CAD-Linie" : activeTool,
+          actions.current.addEntity({ id: makeId(activeTool), kind, shape: linear ? "line" : activeTool === "circle" ? "circle" : activeTool === "ellipse" ? "ellipse" : "rectangle",
+            name: preset[0],
             points: linear ? [start, end] : [], position: linear || activeTool !== "circle" ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } : start,
-            width: linear ? activeTool === "wall" ? .25 : .05 : activeTool === "circle" ? length * 2 : width,
+            width: linear ? preset[1] : activeTool === "circle" ? length * 2 : width,
             depth: linear ? length : activeTool === "circle" ? length * 2 : depth,
-            radius: activeTool === "circle" ? length : undefined, height: activeTool === "wall" ? 3 : .08,
-            rotation: 0, layerId: activeTool === "wall" && layerMap.get("layer-building")?.visible && !layerMap.get("layer-building")?.locked ? "layer-building" : activeLayerId,
-            materialId: activeTool === "wall" ? "mat-concrete" : undefined, visible: true, locked: false,
-            metadata: activeTool === "wall" ? { objectType: "wall" } : activeTool === "dimension" ? { dimension: true, measuredLength: length } : {}
+            radius: activeTool === "circle" ? length : undefined, height: preset[2], strokeWidth: linear ? preset[1] : .05,
+            rotation: 0, layerId: activeLayerId, materialId: preset[3], visible: true, locked: false,
+            metadata: activeTool === "dimension" ? { dimension: true, measuredLength: length, drawingPlane: true } :
+              { objectType: activeTool === "bed" ? "planting-bed" : activeTool, drawingPlane: true }
           }, "In 3D gezeichnet");
         }
         return;
@@ -819,50 +948,29 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
         if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id));
         return;
       }
-      if (pointerMoved) return;
-      const bounds = renderer.domElement.getBoundingClientRect();
-      const pointer = new THREE.Vector2(
-        ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * 2 - 1,
-        -((event.clientY - bounds.top) / Math.max(1, bounds.height)) * 2 + 1
-      );
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(pointer, camera);
-      const intersections = raycaster.intersectObjects(group.children, true);
-      let hitId = "";
-      for (const intersection of intersections) {
-        let current: THREE.Object3D | null = intersection.object;
-        if (current.userData.pickable === false) continue;
-        while (current && current !== group) {
-          if (typeof current.userData.entityId === "string") {
-            hitId = current.userData.entityId;
-            break;
-          }
-          current = current.parent;
-        }
-        if (hitId) break;
-      }
+      if (pointerMoved || event.altKey || drawing) return;
+      const hitId = hitAt(event)?.id;
       if (!hitId) {
-        if (!event.shiftKey) setSelectedIds([]);
-        return;
-      }
-      if (event.shiftKey) {
-        setSelectedIds(selectedIds.includes(hitId) ? selectedIds.filter(id => id !== hitId) : [...selectedIds, hitId]);
-      } else {
-        setSelectedIds([hitId]);
-      }
+        if (!event.shiftKey) actions.current.setSelectedIds([]);
+      } else if (event.shiftKey) {
+        actions.current.setSelectedIds(selectedIds.includes(hitId) ? selectedIds.filter(id => id !== hitId) : [...selectedIds, hitId]);
+      } else actions.current.setSelectedIds([hitId]);
     }
 
     function pointerCancel(event: PointerEvent) {
+      if (event.pointerId !== pointerId) return;
       resetGesture();
-      drawStart = null; preview.visible = false;
-      pointerDown = false;
-      pointerMoved = false;
+      restoreVertex();
+      panning = false;
+      if (startedHere) drawStart = null;
+      refreshDraft();
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
     }
 
     function wheel(event: WheelEvent) {
       event.preventDefault();
-      radius = Math.max(8, Math.min(60, radius + event.deltaY * 0.018));
+      if (walking) return;
+      radius = Math.max(2, Math.min(140, radius + event.deltaY * 0.018));
       updateCamera();
     }
 
@@ -906,12 +1014,15 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
       camera.updateProjectionMatrix();
       renderer.setSize(mount.clientWidth, mount.clientHeight);
     };
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
+    observer?.observe(mount);
     window.addEventListener("resize", resize);
 
     return () => {
-      window.removeEventListener("keydown", massingKey);
+      window.removeEventListener("keydown", massingKey, true);
       window.removeEventListener("keydown", walkDown); window.removeEventListener("keyup", walkUp); window.removeEventListener("blur", walkBlur);
       draftActions.current = null;
+      observer?.disconnect();
       window.removeEventListener("resize", resize);
       renderer.domElement.removeEventListener("pointerdown", pointerStart);
       renderer.domElement.removeEventListener("pointermove", pointerMove);
@@ -937,12 +1048,10 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
           }
         }
       });
-      renderer.dispose();
-      preview.geometry.dispose();
-      preview.material.dispose();
-      mount.replaceChildren();
+      sun.shadow.dispose();
+      renderer.renderLists?.dispose();
     };
-  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, moveEntities, addEntity, showMassingRoofs, editMassing, snapEnabled, gridVisible, orthogonalMode, walkMode]);
+  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, contour, span, drawing]);
 
   if (webglUnavailable) {
     return (
@@ -950,25 +1059,40 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massi
         <div className="threeUnavailable" role="status">
           <strong>3D-Ansicht nicht verfügbar</strong>
           <p>WebGL konnte in diesem Browser nicht gestartet werden. Dein Projekt bleibt erhalten und lässt sich im 2D-Editor weiterbearbeiten.</p>
-          <button type="button" onClick={() => setViewMode("2d")}>Zum 2D-Editor</button>
+          <button type="button" onClick={() => { setTool?.("select"); setViewMode("2d"); }}>Zum 2D-Editor</button>
         </div>
       </section>
     );
   }
 
+  const openChain = activeTool === "wall-chain" || activeTool === "polyline";
+  const finishLabel = openChain ? "Linie abschließen" : (activeTool === "polygon" ? "Polygon" : footprintLabel) + " schließen";
+  const prompt = walkMode ? "WASD: gehen · Ziehen: umsehen · Q/E: Höhe"
+    : editMassing ? "Markierte Eckpunkte ziehen"
+    : contour ? (draftCount === 0 ? "Ersten Punkt setzen" : draftCount >= 3 && !openChain ? "Startpunkt antippen oder Enter" : "Nächsten Punkt setzen")
+    : span ? (draftCount ? "Endpunkt setzen" : "Ziehen oder zwei Punkte setzen")
+    : activeTool === "massing-column" ? "Position der Stütze antippen"
+    : activeTool === "pan" ? "Ziehen zum Verschieben der Ansicht"
+    : activeTool === "move" ? "Bauteil greifen und ziehen"
+    : activeTool === "catalog-place" ? "Einfügepunkt wählen"
+    : selectedNames.length ? selectedNames.slice(0, 2).join(" · ") : "Bauteil ziehen · Frei ziehen zum Drehen";
+  const controls = <div className="massingDraftBar" aria-label="3D-Befehle">
+    {contour && <button type="button" className="finishContour" disabled={draftCount < (openChain ? 2 : 3)} onClick={() => draftActions.current?.finish()}>{finishLabel}</button>}
+    {contour && <button type="button" disabled={!draftCount} onClick={() => draftActions.current?.back()} aria-label="Letzten Punkt entfernen">↶ Punkt</button>}
+    {(span || contour) && <button type="button" disabled={!draftCount} onClick={() => draftActions.current?.cancel()}>Abbrechen</button>}
+    <span className="commandHint">{contour && <b>{draftCount} {draftCount === 1 ? "Punkt" : "Punkte"} · </b>}{prompt}</span>
+    {dimension && <output>{dimension}</output>}
+    {!walkMode && <div className="viewCommands">
+      <button type="button" aria-label="Vergrößern" onClick={() => navigation.current("in")}>＋</button>
+      <button type="button" aria-label="Verkleinern" onClick={() => navigation.current("out")}>−</button>
+      <button type="button" onClick={() => navigation.current("top")}>Draufsicht</button>
+      <button type="button" onClick={() => navigation.current("home")}>Ansicht zurücksetzen</button>
+    </div>}
+  </div>;
   return (
     <section className="viewportCard threeCard">
-      <div className="viewportTitle"><strong>{walkMode ? "3D · INNENANSICHT" : "3D · KONSTRUKTION"}</strong><span>{walkMode ? "WASD: bewegen · Ziehen: umsehen · Q/E: Höhe" : activeTool === "massing-polygon" || activeTool === "massing-curve" ? "Punkte anklicken · Enter schließt den Baukörper" : activeTool === "massing-ellipse" ? "Diagonal ziehen: runden Baukörper aufspannen" : activeTool === "massing-wall" ? "Wand zeichnen: Start und Ende ziehen" : "Objekt ziehen · Freie Fläche ziehen: drehen · Rad: Zoom"}</span></div>
-      <div className="renderBadge">{renderSettings.preset} · {renderSettings.quality} · ACES · PBR</div>
-      <div className={`threeSelectionHud${selectedNames.length ? " active" : ""}`}>
-        {selectedNames.length ? <><strong>{selectedNames.length} gewählt</strong><span>{selectedNames.slice(0, 2).join(" · ")}{selectedNames.length > 2 ? " …" : ""}</span></> : <span>Objekt im 3D-Modell anklicken</span>}
-      </div>
-      <div ref={mountRef} className="threeViewport" />
-      {(activeTool === "massing-polygon" || activeTool === "massing-curve") && <div className="massingDraftBar" role="status">
-        <span>{draftCount} Eckpunkte</span>
-        <button type="button" disabled={draftCount < 3} onClick={() => draftActions.current?.finish()}>Baukörper schließen</button>
-        <button type="button" onClick={() => draftActions.current?.cancel()}>Umriss verwerfen</button>
-      </div>}
+      <div ref={mountRef} className={`threeViewport${drawing || activeTool === "catalog-place" ? " drawing" : activeTool === "move" ? " moving" : ""}`} />
+      {commandHost ? createPortal(controls, commandHost) : controls}
     </section>
   );
 }

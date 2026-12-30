@@ -1,0 +1,132 @@
+// Isolated production-build test. No test hooks in the deployed editor and no
+// external test accounts: Chrome starts with a fresh profile for each run.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+
+async function exercise(browser, url, touch) {
+  const viewport = touch ? { width: 390, height: 844 } : { width: 1440, height: 900 };
+  const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", msg => {
+    if (/CONTEXT_LOST|THREE.WebGLProgram: Shader Error|Hydration failed/i.test(msg.text())) errors.push(msg.text().slice(0, 180));
+  });
+  const toolbar = page.locator("header.studioRibbon");
+  const button = name => toolbar.getByRole("button", { name, exact: true });
+  const use = async name => touch ? button(name).tap() : button(name).click();
+  const canvas = page.locator('canvas[aria-label="Interaktiver 3D-Zeichenbereich"]');
+  const storage = "al-green-design-studio-3.1-alpha.4";
+  const model = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)).project, storage);
+  const bodies = async () => (await model()).entities.filter(e => e.metadata?.massing === true);
+  const surface = async () => {
+    await canvas.waitFor({ state: "visible" });
+    const box = await canvas.boundingBox();
+    assert.ok(box && box.width >= viewport.width - 4, "3D should use the entire viewport width");
+    assert.ok(box.height >= viewport.height * .57, "The ribbon must leave room for drawing");
+    const header = await toolbar.boundingBox();
+    assert.ok(header.y + header.height <= box.y + 1);
+    assert.equal(await page.locator(".studioGrid :is(button,input,select,aside):visible").count(), 0, "No docked controls over the canvas");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    return box;
+  };
+  const xy = (box, u, v) => [Math.round(box.x + u * box.width), Math.round(box.y + v * box.height)];
+  const point = async (u, v) => {
+    const coords = xy(await surface(), u, v);
+    if (touch) await page.touchscreen.tap(...coords);
+    else await page.mouse.click(...coords);
+  };
+  try {
+    await page.goto(url);
+    await page.waitForFunction(key => localStorage.getItem(key) !== null, storage);
+    await surface();
+    await use("Projekt");
+    await toolbar.getByRole("button", { name: /Neues Projekt/ }).click();
+    await page.getByRole("button", { name: /Projekt erstellen/ }).click();
+    await surface();
+    await use("Architektur");
+    await use("Freien Grundriss zeichnen");
+    await use("Draufsicht");
+    await point(.36, .34);
+    await point(.64, .34);
+    await point(.52, .43);
+    await use("Letzten Punkt entfernen");
+    await use("Objektfang");
+    await point(.64, .66);
+    await point(.36, .66);
+    if (touch) await use("Baukörper schließen"); else await point(.36, .34);
+    await toolbar.locator(".massingSelection").waitFor({ state: "visible" });
+    const [building] = await bodies();
+    assert.equal(building.points.length, 4);
+    assert.equal((await model()).viewMode, "3d");
+    const facade = toolbar.locator(".massingSelection").getByLabel("Fassade", { exact: true });
+    await facade.selectOption("glazed");
+    assert.equal((await bodies())[0].metadata.massingFacade, "glazed");
+    await use("Geschoss kopieren");
+    const levels = await bodies();
+    assert.equal(levels.length, 2);
+    assert.equal(levels[1].elevationOffset, levels[0].height);
+    assert.equal(levels[0].metadata.massingRoof, false);
+    await use("↶ Rückgängig");
+    assert.equal((await bodies()).length, 1);
+    assert.notEqual((await bodies())[0].metadata.massingRoof, false);
+    if (!touch) {
+      await use("Verschieben");
+      const box = await surface();
+      await page.mouse.move(...xy(box, .5, .5));
+      await page.mouse.down();
+      await page.mouse.move(...xy(box, .56, .53), { steps: 4 });
+      await page.mouse.up();
+      assert.notDeepEqual((await bodies())[0].points, building.points, "Moving must change actual 3D vertices");
+      await use("↶ Rückgängig");
+      assert.deepEqual((await bodies())[0].points, building.points);
+    }
+    await use("Dach ausblenden");
+    await use("Innenwand");
+    await point(.44, .47);
+    await point(.56, .47);
+    assert.ok((await model()).entities.some(e => e.name === "Innenwand" && e.points.length === 2));
+    await use("Freie Kurve");
+    await point(.3, .3);
+    await point(.7, .3);
+    await point(.7, .7);
+    await point(.3, .7);
+    await use("Baukörper schließen");
+    assert.equal((await bodies()).at(-1).points.length, 32);
+    await use("Landschaft");
+    await use("Beet nach Umriss");
+    await point(.13, .22);
+    await point(.32, .24);
+    await point(.16, .6);
+    await use("Beet schließen");
+    assert.ok((await model()).entities.some(e => e.metadata?.landscapeType === "bed"));
+    await use("2D");
+    await page.locator('svg[data-algreen-cad-canvas="true"]').waitFor({ state: "visible" });
+    await use("3D");
+    await surface();
+    const saved = (await model()).entities;
+    await page.reload();
+    await toolbar.locator(".persistence-saved").waitFor({ state: "attached" });
+    await surface();
+    assert.deepEqual((await model()).entities, saved, "A reload must preserve the project");
+    assert.deepEqual(errors, []);
+    console.log("Chrome/WebGL " + viewport.width + "×" + viewport.height + (touch ? " Touch" : " Maus") +
+      ": volle Breite, Zeichnen, Korrektur, Fassade, Geschoss, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
+  } finally { await ctx.close(); }
+}
+
+export async function testStudio(url) {
+  const executablePath = [process.env.CHROME_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium", chromium.executablePath()]
+    .find(p => p && existsSync(p));
+  assert.ok(executablePath, "Chrome für Browserprüfung fehlt. CHROME_PATH angeben.");
+  const browser = await chromium.launch({ executablePath, headless: true,
+    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage"] });
+  try {
+    console.log("Browser-Integration: Chrome", browser.version());
+    await exercise(browser, url, false);
+    await exercise(browser, url, true);
+  } finally { await browser.close(); }
+}
