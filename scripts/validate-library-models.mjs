@@ -18,10 +18,35 @@ const {EXTENDED_OBJECT_CATALOG}=require("@/data/objects/extendedCatalog");
 const {filterObjects,matchesSearch,objectScopes}=require("@/data/objects/search");
 const {MATERIAL_CATALOG}=require("@/data/materials/catalog");
 const {PLANT_CATALOG}=require("@/data/plants/catalog");
+const {CONSTRUCTION_CATALOG}=require("@/data/constructions/catalog");
+const {createCatalogPlacement,wallLocation}=require("@/core/cad/catalogPlacement");
 const {addDetailedObject}=require("@/components/render/detailedObjects");
 const {addDetailedBuilding}=require("@/components/render/detailedBuildings");
 const {addDetailedPlant}=require("@/components/render/detailedPlants");
 const {uniformBeamForces,isStructuralCandidate}=require("@/core/platform/preliminaryStatics");
+
+// Studio placement preserves position and BIM data without a separate library page.
+const pos={x:4,y:7};
+for(const [kind,id] of [
+  ...OBJECT_CATALOG.filter(d=>!d.hostRequired).map(d=>["object",d.id]),
+  ...CONSTRUCTION_CATALOG.map(d=>["construction",d.id]),
+  ...PLANT_CATALOG.map(d=>["plant",d.id])
+]){
+  const placed=createCatalogPlacement({kind,id,name:id},pos);
+  assert.ok(!("error" in placed),id);
+  assert.deepEqual(placed.entity.position,pos,id);
+  assert.equal(placed.bim.entityId,placed.entity.id,id);
+  assert.ok(placed.entity.width>0&&placed.entity.height>0&&placed.entity.depth>0,id);
+}
+const opening=OBJECT_CATALOG.find(d=>d.hostRequired);
+const wall={id:"wall-test",kind:"wall",shape:"polyline",points:[{x:0,y:0},{x:8,y:0},{x:8,y:4}],height:3,width:.2,depth:8,strokeWidth:.2,layerId:"layer-building"};
+assert.equal(wallLocation(wall,{x:8,y:2}).index,1);
+assert.ok("error" in createCatalogPlacement({kind:"object",id:opening.id,name:opening.name},pos));
+const hosted=createCatalogPlacement({kind:"object",id:opening.id,name:opening.name},{x:8,y:2},wall);
+assert.ok(!("error" in hosted));
+assert.equal(hosted.entity.metadata.hostSegmentIndex,1);
+assert.equal(hosted.entity.metadata.hostWallId,wall.id);
+assert.ok("error" in createCatalogPlacement({kind:"material",id:"missing",name:"Material"},pos));
 
 // Every configurable roof must have finite geometry and a roof surface visible from above.
 for(const roofStyle of ["gable","flat","shed-roof","hip"]){

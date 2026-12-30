@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import Link from "next/link";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { CadCanvas } from "@/components/cad/CadCanvas";
 import { DetailToolsPanel } from "@/components/cad/DetailToolsPanel";
@@ -14,7 +13,9 @@ import { ElevationViewport } from "@/components/render/ElevationViewport";
 import { RenderSettingsPanel } from "@/components/render/RenderSettingsPanel";
 import { GardenAI } from "@/components/ai/GardenAI";
 import { GardenDesignerPanel } from "@/components/ai/GardenDesignerPanel";
-import { LibraryPanel } from "@/components/library/LibraryPanel";
+import { StudioCatalog } from "@/components/library/StudioCatalog";
+import { createCatalogPlacement, type CatalogSelection } from "@/core/cad/catalogPlacement";
+import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { BimInspector } from "@/components/bim/BimInspector";
 import { StructuralWorkspace } from "@/components/bim/StructuralWorkspace";
 import { TerrainPanel } from "@/components/terrain/TerrainPanel";
@@ -22,7 +23,7 @@ import { PlantIntelligencePanel } from "@/components/plants/PlantIntelligencePan
 import { FoundationPanel } from "@/components/system/FoundationPanel";
 import { MediaImportPanel } from "@/components/import/MediaImportPanel";
 import { useProjectPersistence, useProjectStore } from "@/stores/projectStore";
-import type { CadTool, ProjectFile } from "@/types/domain";
+import type { CadEntity, CadTool, ProjectFile, Vec2 } from "@/types/domain";
 import { STUDIO_BUILD_LABEL, STUDIO_PACKAGE_VERSION } from "@/core/platform/version";
 import { exportCadPlanToPdf } from "@/lib/pdf/exportPlanPdf";
 
@@ -50,8 +51,8 @@ const tools: Array<{ id: CadTool; label: string; icon: string }> = [
 ];
 
 const workspaces = [
-  ["architecture", "Architektur"], ["cad", "Zeichnen"], ["landscape", "Landschaft"],
-  ["visual", "3D & KI"], ["project", "Projekt"]
+  ["architecture", "Architektur"], ["catalog", "Objektdatenbank"], ["cad", "Zeichnen"],
+  ["landscape", "Landschaft"], ["visual", "3D & KI"], ["properties", "Eigenschaften"], ["project", "Projekt"]
 ] as const;
 type Workspace = typeof workspaces[number][0];
 const quickTools: CadTool[] = ["select", "pan", "line", "rectangle", "wall"];
@@ -91,13 +92,61 @@ export function StudioShell() {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [structuralOpen, setStructuralOpen] = useState(false);
-  const [workspace, setWorkspace] = useState<Workspace>("architecture");
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [placement, setPlacement] = useState<CatalogSelection | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("Neues Gartenprojekt");
   const [newProjectWidth, setNewProjectWidth] = useState(20);
   const [newProjectDepth, setNewProjectDepth] = useState(15);
   const [createProperty, setCreateProperty] = useState(true);
   const [terrainEnabled, setTerrainEnabled] = useState(true);
+
+  useEffect(() => {
+    if (activeTool !== "catalog-place") setPlacement(null);
+  }, [activeTool]);
+
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setWorkspace(null);
+      if (activeTool === "catalog-place") { setPlacement(null); setTool("select"); }
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [activeTool, setTool]);
+
+  function chooseTool(tool: CadTool) {
+    setPlacement(null);
+    setTool(tool);
+    if (viewMode !== "2d" && viewMode !== "split") setViewMode("2d");
+    setWorkspace(null);
+  }
+
+  function chooseCatalog(item: CatalogSelection) {
+    setPlacement(item);
+    setTool("catalog-place");
+    if (viewMode !== "2d" && viewMode !== "split") setViewMode("2d");
+    setWorkspace(null);
+    setActionMessage(null);
+  }
+
+  function placeCatalog(point: Vec2, clicked?: CadEntity) {
+    if (!placement || !store.isHydrated) return;
+    if (placement.kind === "material") {
+      if (!clicked) { setActionMessage("Material: Objekt im Plan anklicken."); return; }
+      if (!MATERIAL_CATALOG.some(item => item.id === placement.id)) return;
+      store.updateEntity(clicked.id, { materialId: placement.id }, "Material zugewiesen");
+      setActionMessage(`${placement.name} zugewiesen`);
+      return;
+    }
+    const result = createCatalogPlacement(placement, point, clicked);
+    if ("error" in result) { setActionMessage(result.error); return; }
+    const layer = store.layers.find(item => item.id === result.entity.layerId);
+    if (layer && (layer.locked || !layer.visible)) { setActionMessage("Ziel-Layer ist gesperrt oder ausgeblendet. In Eigenschaften aktivieren."); return; }
+    if (result.wallHeight) store.updateEntity(result.wallHeight.id, { height: result.wallHeight.height }, "Wandhöhe für Öffnung angepasst");
+    store.addEntityWithBim(result.entity, result.bim, `${placement.name} platziert`);
+    setActionMessage(`${placement.name} platziert`);
+  }
 
   useEffect(() => {
     if (!newProjectOpen) return;
@@ -206,31 +255,32 @@ export function StudioShell() {
           </form>
         </div>
       )}
-      <header className="topbar">
-        <BrandLogo />
-        <div className="topbarMain">
-          <nav className="studioModules" aria-label="Planungsmodule">
-            <span className="studioModuleCurrent" aria-current="page">CAD-Editor</span>
-            <Link href="/library?tab=objects">Objektdatenbank</Link>
-            <button type="button" aria-haspopup="dialog" disabled={!store.isHydrated} onClick={() => setStructuralOpen(true)}>Statik &amp; Tragwerk</button>
-          </nav>
-          <div className="topActions" aria-label="CAD-Werkzeuge">
-            {tools.filter(tool => quickTools.includes(tool.id)).map(tool => (
-              <button
-                key={tool.id}
-                type="button"
-                title={tool.label}
-                className={activeTool === tool.id ? "active" : ""}
-                onClick={() => setTool(tool.id)}
-              >
-                <span className="toolIcon">{tool.icon}</span>
-                <span>{tool.label}</span>
+      <header className="topbar studioRibbon">
+        <div className="ribbonHeading">
+          <BrandLogo />
+          <div className="viewSwitch">
+            {(["2d", "3d", "front", "side", "split"] as const).map(mode => (
+              <button key={mode} type="button" className={viewMode === mode ? "active" : ""} onClick={() => setViewMode(mode)}>
+                {mode === "split" ? "2D + 3D" : mode === "front" ? "Front" : mode === "side" ? "Seite" : mode.toUpperCase()}
               </button>
             ))}
-            <details className="studioMore"><summary>Weitere Werkzeuge</summary><div>
-              {tools.filter(tool => !quickTools.includes(tool.id)).map(tool => <button key={tool.id} type="button" className={activeTool === tool.id ? "active" : ""} onClick={() => setTool(tool.id)}>{tool.icon} {tool.label}</button>)}
-            </div></details>
           </div>
+          <div className="studioFeedback">
+            <small className={`persistenceStatus persistence-${persistence.phase}`} role={persistence.phase === "error" ? "alert" : "status"}>{persistenceMessage}</small>
+          </div>
+        </div>
+        <nav className="ribbonTabs" aria-label="Studio-Werkzeugleiste">
+          {workspaces.map(([id, label]) => <button key={id} type="button" aria-expanded={workspace === id}
+            className={workspace === id ? "active" : ""} onClick={() => setWorkspace(workspace === id ? null : id)}>{label}</button>)}
+          <button type="button" disabled={!store.isHydrated} onClick={() => { setWorkspace(null); setStructuralOpen(true); }}>Statik &amp; Tragwerk</button>
+        </nav>
+        <div className="ribbonTools" aria-label="Schnellwerkzeuge">
+          {tools.filter(tool => quickTools.includes(tool.id)).map(tool => (
+            <button key={tool.id} type="button" title={tool.label} className={activeTool === tool.id ? "active" : ""} onClick={() => chooseTool(tool.id)}>
+              <span className="toolIcon">{tool.icon}</span> {tool.label}
+            </button>
+          ))}
+          <button type="button" disabled={!selectedIds.length} onClick={() => { store.duplicateSelected(); chooseTool("select"); setActionMessage("Auswahl dupliziert"); }}>⧉ Duplizieren</button>
           <div className="cadControlRow">
             <button type="button" disabled={!canUndo} onClick={undo} title="Strg/Cmd + Z">↶ Rückgängig</button>
             <button type="button" disabled={!canRedo} onClick={redo} title="Strg/Cmd + Umschalt + Z">↷ Wiederholen</button>
@@ -244,56 +294,47 @@ export function StudioShell() {
                 {layers.filter(layer => layer.id === activeLayerId || (!layer.locked && layer.visible)).map(layer => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
               </select>
             </label>
-            <div className="versionIndicator" title={STUDIO_BUILD_LABEL}>V3.1 Professional CAD · {STUDIO_PACKAGE_VERSION}</div>
-            <details className="studioMore fileActions"><summary>Projektdatei</summary><div>
-              <button type="button" className="newProjectAction" onClick={() => setNewProjectOpen(true)}>＋ Neues Projekt</button>
+            <button type="button" onClick={() => setWorkspace(workspace === "project" ? null : "project")}>Projektdatei</button>
+          </div>
+        </div>
+        {(placement || actionMessage) && <div className="ribbonStatus" role="status" aria-live="polite">
+          {placement && <><strong>{placement.name}</strong> · {placement.kind === "material" ? "Objekt anklicken" : "Im 2D-Plan klicken · mehrfach platzieren"}
+            <button type="button" onClick={() => chooseTool("select")}>Beenden</button></>}
+          {actionMessage && <><span>{actionMessage}</span><button type="button" aria-label="Meldung schließen" onClick={() => setActionMessage(null)}>×</button></>}
+        </div>}
+        <div className="ribbonPanel" hidden={!workspace}>
+          <div className="ribbonPanelHeading"><strong>{workspaces.find(([id]) => id === workspace)?.[1]}</strong>
+            <button type="button" aria-label="Werkzeugbereich schließen" onClick={() => setWorkspace(null)}>× Schließen</button></div>
+          <div hidden={workspace !== "architecture"}><ArchitectureStudio onUseCanvas={() => setWorkspace(null)} /></div>
+          <div hidden={workspace !== "catalog"}><StudioCatalog onChoose={chooseCatalog} /></div>
+          <div hidden={workspace !== "cad"}>
+            <div className="ribbonToolList">{tools.map(tool => <button key={tool.id} type="button" onClick={() => chooseTool(tool.id)}>{tool.icon} {tool.label}</button>)}</div>
+            <ProfessionalCadPanel /><LayerDimensionPanel /><AdvancedModifyPanel /><DetailToolsPanel />
+          </div>
+          <div hidden={workspace !== "landscape"}><TerrainPanel /><PlantIntelligencePanel /></div>
+          <div hidden={workspace !== "visual"}><RenderSettingsPanel /><GardenDesignerPanel /><GardenAI /></div>
+          <div hidden={workspace !== "project"}>
+            <div className="ribbonToolList">
+              <button type="button" onClick={() => { setWorkspace(null); setNewProjectOpen(true); }}>＋ Neues Projekt</button>
               <button type="button" onClick={() => fileInput.current?.click()}>Projekt öffnen</button>
               <button type="button" onClick={exportProject}>.algreen speichern</button>
               <button type="button" onClick={exportPdfPlan}>PDF exportieren</button>
-              <button type="button" className="dangerAction" onClick={startBlankProject}>Zeichnung leeren</button>
+              <button type="button" onClick={startBlankProject}>Zeichnung leeren</button>
               <input ref={fileInput} type="file" accept=".algreen,.json,application/json" onChange={importProject} hidden />
-            </div></details>
-          </div>
-          <div className="studioFeedback">
-            <small
-              className={`persistenceStatus persistence-${persistence.phase}`}
-              role={persistence.phase === "error" ? "alert" : "status"}
-              aria-live={persistence.phase === "error" ? "assertive" : "polite"}
-            >
-              {persistenceMessage}
-            </small>
-            {actionMessage && <small className="fileActionStatus" role="status" aria-live="polite">{actionMessage}</small>}
-          </div>
-        </div>
-        <div className="viewSwitch">
-          {(["2d", "3d", "front", "side", "split"] as const).map(mode => (
-            <button key={mode} type="button" className={viewMode === mode ? "active" : ""} onClick={() => setViewMode(mode)}>
-              {mode === "split" ? "2D + 3D" : mode === "front" ? "Front" : mode === "side" ? "Seite" : mode.toUpperCase()}
-            </button>
-          ))}
+            </div>
+            <FoundationPanel /><MediaImportPanel />
+            <small title={STUDIO_BUILD_LABEL}>V3.1 Professional CAD · {STUDIO_PACKAGE_VERSION}</small></div>
+          <div hidden={workspace !== "properties"}><BimInspector /></div>
         </div>
       </header>
 
       <section className="studioGrid">
-        <div className="leftColumn">
-          <nav className="workspaceNav" aria-label="Arbeitsbereiche">
-            {workspaces.map(([id, label]) => <button key={id} type="button" aria-pressed={workspace === id} onClick={() => setWorkspace(id)}>{label}</button>)}
-          </nav>
-          <div className="workspacePanels">
-            <div hidden={workspace !== "architecture"}><ArchitectureStudio /></div>
-            <div hidden={workspace !== "cad"}><ProfessionalCadPanel /><LayerDimensionPanel /><AdvancedModifyPanel /><DetailToolsPanel /></div>
-            <div hidden={workspace !== "landscape"}><LibraryPanel /><TerrainPanel /><PlantIntelligencePanel /></div>
-            <div hidden={workspace !== "visual"}><RenderSettingsPanel /><GardenDesignerPanel /><GardenAI /></div>
-            <div hidden={workspace !== "project"}><FoundationPanel /><MediaImportPanel /></div>
-          </div>
-        </div>
         <div className={`workspace view-${viewMode}`}>
-          {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} />}
+          {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} onCatalogPlace={placeCatalog} />}
           {(viewMode === "3d" || viewMode === "split") && <ThreeViewport key={`three-${projectId}`} />}
           {viewMode === "front" && <ElevationViewport direction="front" />}
           {viewMode === "side" && <ElevationViewport direction="side" />}
         </div>
-        <BimInspector />
       </section>
       {structuralOpen && <StructuralWorkspace onClose={() => setStructuralOpen(false)} />}
     </main>

@@ -40,7 +40,8 @@ const TOOL_HELP: Record<string, string> = {
   pool: "Zwei Ecken des Pools setzen",
   stairs: "Zwei Ecken des Treppenlaufs setzen",
   plant: "Pflanze mit einem Klick platzieren",
-  dimension: "Zwei Messpunkte setzen"
+  dimension: "Zwei Messpunkte setzen",
+  "catalog-place": "Katalogeintrag im Plan platzieren · Esc beendet"
 };
 
 type DragState =
@@ -113,7 +114,7 @@ function snapLabel(mode: SnapResult["mode"]) {
   return "";
 }
 
-export function CadCanvas() {
+export function CadCanvas({ onCatalogPlace }: { onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void }) {
   const store = useProjectStore();
   const {
     entities,
@@ -469,6 +470,10 @@ export function CadCanvas() {
     setCursorWorld(snapped.point);
     setCurrentSnap(snapped);
 
+    if (activeTool === "catalog-place" && event.button !== 1) {
+      onCatalogPlace?.(snapped.point);
+      return;
+    }
     if (activeTool === "pan" || event.button === 1) {
       setDrag({ type: "pan", startSvg: svgPoint, currentSvg: svgPoint, originPan: pan });
       return;
@@ -497,6 +502,10 @@ export function CadCanvas() {
     const layer = layerMap.get(entity.layerId);
     const isLocked = entity.locked || layer?.locked;
 
+    if (activeTool === "catalog-place") {
+      if (!isLocked) onCatalogPlace?.(getDrawingSnap(raw).point, entity);
+      return;
+    }
     if (activeTool === "freehand") {
       setDrag({ type: "freehand", points: [raw] });
       return;

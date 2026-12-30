@@ -57,8 +57,8 @@ function pointAtRatio(start: Vec2, end: Vec2, ratio: number): Vec2 {
   };
 }
 
-export function createHostedOpeningEntity(template: HostedOpeningTemplate, wall: CadEntity, requestedRatio = .5): CadEntity | null {
-  const segmentIndex = longestWallSegmentIndex(wall);
+export function createHostedOpeningEntity(template: HostedOpeningTemplate, wall: CadEntity, requestedRatio = .5, requestedSegmentIndex?: number): CadEntity | null {
+  const segmentIndex = requestedSegmentIndex ?? longestWallSegmentIndex(wall);
   const segment = wallSegment(wall, segmentIndex);
   if (!segment || segment.length < template.width + .1) return null;
   const ratio = clampRatio(requestedRatio, template.width, segment.length);

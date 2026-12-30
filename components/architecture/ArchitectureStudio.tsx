@@ -14,7 +14,7 @@ const finishes = ["mat-concrete", "mat-natural-stone", "mat-larch", "mat-thermow
 const isBuilding = (e?: CadEntity) => e?.kind === "building" && ["gable-house", "flat-house", "garage", "shed", "custom-building"].includes(String(e.metadata?.objectType));
 const positive = (v: string, fallback: number, max: number) => Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(max, Number(v)) : fallback;
 
-export function ArchitectureStudio() {
+export function ArchitectureStudio({ onUseCanvas }: { onUseCanvas?: () => void } = {}) {
   const store = useProjectStore();
   const selected = store.selectedIds.length === 1 ? store.entities.find(e => e.id === store.selectedIds[0]) : undefined;
   const building = isBuilding(selected) ? selected : undefined;
@@ -52,7 +52,8 @@ export function ArchitectureStudio() {
     }, "Gebäude eingefügt");
     store.setTool("select");
     store.setViewMode("split");
-    setMessage("Gebäude eingefügt. Position und Maße können rechts weiter bearbeitet werden.");
+    setMessage("Gebäude eingefügt. Position und Maße unter Eigenschaften bearbeiten.");
+    onUseCanvas?.();
   }
 
   function patchMetadata(patch: Record<string, string | number | boolean>) {
@@ -86,7 +87,7 @@ export function ArchitectureStudio() {
         <label>Y (m)<input type="number" step="0.1" value={originY} onChange={e => setOriginY(e.target.value)} /></label>
       </div></details>
       <button className="architecturePrimary" type="button" disabled={!store.isHydrated} onClick={insertBuilding}>＋ Gebäude einfügen</button>
-      <button className="architectureSecondary" type="button" onClick={() => { store.setTool("building-outline"); store.setViewMode("2d"); }}>Freien Grundriss zeichnen</button>
+      <button className="architectureSecondary" type="button" onClick={() => { store.setTool("building-outline"); store.setViewMode("2d"); onUseCanvas?.(); }}>Freien Grundriss zeichnen</button>
       <p className="panelHint">Ecken im Plan setzen, mit Enter schließen. Freie Grundrisse erhalten zunächst ein Flachdach.</p>
       <h4>Ausgewähltes Gebäude</h4>
       {!building ? <p className="panelHint">Gebäude im Plan anklicken, um Dach, Fassade und Geschosse zu ändern.</p> : <fieldset disabled={building.locked}>
@@ -121,13 +122,13 @@ export function ArchitectureStudio() {
             <label>Rahmenfarbe<input type="color" value={String(building.metadata?.frameColor ?? "#303432")} onChange={e => patchMetadata({ frameColor: e.target.value })} /></label>
           </>}
         </div>
-        <p className="panelHint">Maße, Position und Drehung stehen rechts unter Eigenschaften. Dach und Fassade sind Visualisierung, kein statischer Nachweis.</p>
+        <p className="panelHint">Maße, Position und Drehung stehen oben unter Eigenschaften. Dach und Fassade sind Visualisierung, kein statischer Nachweis.</p>
       </fieldset>}
     </>}
     {section === "walls" && <><h4>Freie Wände zeichnen</h4>
-      <p className="panelHint">Einzelwand oder zusammenhängenden Wandzug im 2D-Plan zeichnen. Wandpunkte mit Enter abschließen. Höhe und Dicke rechts ändern.</p>
-      <button className="architecturePrimary" type="button" onClick={() => { store.setTool("wall"); store.setViewMode("2d"); }}>Einzelwand zeichnen</button>
-      <button className="architecturePrimary" type="button" onClick={() => { store.setTool("wall-chain"); store.setViewMode("2d"); }}>Wandzug zeichnen</button>
+      <p className="panelHint">Einzelwand oder zusammenhängenden Wandzug im 2D-Plan zeichnen. Wandpunkte mit Enter abschließen. Höhe und Dicke unter Eigenschaften ändern.</p>
+      <button className="architecturePrimary" type="button" onClick={() => { store.setTool("wall"); store.setViewMode("2d"); onUseCanvas?.(); }}>Einzelwand zeichnen</button>
+      <button className="architecturePrimary" type="button" onClick={() => { store.setTool("wall-chain"); store.setViewMode("2d"); onUseCanvas?.(); }}>Wandzug zeichnen</button>
       <p className="panelHint">Wand wählen und unter Öffnungen Fenster oder Türen einsetzen.</p></>}
     {section === "openings" && <ArchitectureOpeningsPanel />}
     {message && <p role="status" className="panelHint">{message}</p>}
