@@ -20,6 +20,7 @@ import { FacadeTools } from "@/components/architecture/FacadeTools";
 import { placeFacadePanel, type FacadePanelSettings } from "@/core/cad/facadePanels";
 import { createMassing, footprintArea, curvedFootprint, massingControls, withMassingControls, type MassingSettings } from "@/core/cad/massing";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
+import { studies, type Study } from "@/core/cad/designStudies";
 import { OBJECT_CATALOG } from "@/data/objects/catalog";
 import { PLANT_CATALOG } from "@/data/plants/catalog";
 import { BimInspector } from "@/components/bim/BimInspector";
@@ -135,6 +136,7 @@ export function StudioShell() {
   const [sectionDepth, setSectionDepth] = useState(0.4);
   const [faceIndex, setFaceIndex] = useState(0);
   const [footprintUse, setFootprintUse] = useState<"building" | "terrace" | "bed" | "water" | "path">("building");
+  const [bedMix, setBedMix] = useState("purple");
   const [commandHost, setCommandHost] = useState<HTMLDivElement | null>(null);
   const [cadHost, setCadHost] = useState<HTMLDivElement | null>(null);
   const activeMassing = activeTool.startsWith("massing-");
@@ -210,10 +212,10 @@ export function StudioShell() {
       const kind = footprintUse === "water" ? "water" : footprintUse === "path" ? "path" : "surface";
       const name = { terrace: "Terrasse", bed: "Pflanzbeet", water: "Wasserfläche", path: "Wegfläche" }[footprintUse];
       const color = { terrace: "#a98c70", bed: "#698656", water: "#57a0be", path: "#aaa39a" }[footprintUse];
-      store.addEntityWithBim({ ...result.entity, kind, name, height: .08, fillColor: color,
-        opacity: footprintUse === "water" ? .76 : 1, metadata: { landscapeFootprint: true, landscapeType: footprintUse } },
+      store.addEntityWithBim({ ...result.entity, kind, name, height: .08, fillColor: footprintUse === "bed" ? "#604c39" : color,
+        opacity: footprintUse === "water" ? .76 : 1, metadata: { landscapeFootprint: true, landscapeType: footprintUse, drawingPlane: true, bedMix } },
         { ...result.bim, category: "Landschaft", classification: name, unit: "m²", quantity: footprintArea(points) }, `${name} gezeichnet`);
-      setActionMessage(`${name} erstellt.`); return true;
+      chooseTool("select"); return true;
     }
     const controls = activeTool === "massing-curve" ? points.filter((_, i) => i % 8 === 0) : undefined;
     const entity = controls ? withMassingControls(result.entity, controls) : result.entity;
@@ -481,6 +483,10 @@ export function StudioShell() {
           {isFootprint && <label>Zeichnen als<select aria-label="Zeichnen als" value={footprintUse} onChange={e => setFootprintUse(e.target.value as typeof footprintUse)}>
             {Object.entries(footprintLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>}
+          {isFootprint && footprintUse === "bed" && <label>Bepflanzung<select value={bedMix} onChange={e => setBedMix(e.target.value)}>
+            <option value="purple">Stauden · Violett</option><option value="white">Stauden · Weiß</option>
+            <option value="grasses">Ziergräser</option><option value="bare">Nur Erde</option>
+          </select></label>}
           {section && <>
             <Metric name="Breite (m)" min={.05} max={10} value={sectionWidth} onCommit={setSectionWidth} />
             <Metric name={activeTool === "massing-beam" ? "Querschnitt h (m)" : "Tiefe (m)"} min={.05} max={10} value={sectionDepth} onCommit={setSectionDepth} />
@@ -586,6 +592,16 @@ export function StudioShell() {
               <button type="button" onClick={exportPdfPlan}>PDF exportieren</button>
               <button type="button" onClick={startBlankProject}>Zeichnung leeren</button>
               <input ref={fileInput} type="file" accept=".algreen,.json,application/json" onChange={importProject} hidden />
+            </div>
+            <h3>Bearbeitbare Entwürfe</h3>
+            <p>Das Beispiel öffnet ein eigenes Modell. Sichere deinen bisherigen Entwurf zuerst als .algreen-Datei. Rückgängig stellt ihn im aktuellen Fenster wieder her.</p>
+            <div className="ribbonToolList">
+              {(Object.keys(studies) as Study[]).map(id => <button key={id} type="button" onClick={() => {
+                if (!window.confirm("Beispiel öffnen? Die lokale Autosicherung wechselt zum Beispiel. Du kannst im aktuellen Fenster rückgängig machen.")) return;
+                chooseTool("select");
+                setFootprintUse("building"); setMassing({height:3.2,elevation:0}); setShowMassingRoofs(true);
+                store.openStudy(id);
+              }}>{studies[id]}</button>)}
             </div>
             <FoundationPanel /><MediaImportPanel />
             <small title={STUDIO_BUILD_LABEL}>V3.1 Professional CAD · {STUDIO_PACKAGE_VERSION}</small></div>

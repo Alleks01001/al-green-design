@@ -9,6 +9,7 @@ import { elevationAt } from "@/engines/terrain/terrainEngine";
 import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { addDetailedObject } from "./detailedObjects";
 import { addDetailedPlant } from "./detailedPlants";
+import { addBedPlanting } from "./plantedBeds";
 import { addMassingFacade } from "./massingFacade";
 import { addMassingRoof } from "./massingRoof";
 import type { CadEntity, Vec2 } from "@/types/domain";
@@ -459,6 +460,7 @@ export function ThreeViewport({ commandHost, footprintLabel = "Baukörper", line
         geometry.rotateX(-Math.PI / 2);
         const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
         mesh.position.y = baseY; mesh.receiveShadow = true; mesh.castShadow = true; entityGroup.add(mesh);
+        if (entity.metadata?.landscapeType === "bed") addBedPlanting(entityGroup, entity, baseY + entity.height, renderSettings.quality);
         finishEntity(); continue;
       }
 

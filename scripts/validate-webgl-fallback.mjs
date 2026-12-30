@@ -216,6 +216,16 @@ try {
     globalThis.window.localStorage = { getItem() { return null; }, setItem(_,s) { saved=JSON.parse(s).project; } };
     function Probe() { current=useProjectStore(); return null; }
     act(() => { tree=create(React.createElement(ProjectStoreProvider,null,React.createElement(Probe))); });
+    for (const style of ["terrace","wave","court"]) {
+      act(() => current.openStudy(style));
+      assert.equal(saved.viewMode,"3d");
+      assert.ok(saved.entities.filter(e=>e.metadata?.massing).length>=2);
+      assert.equal(new Set(saved.entities.map(e=>e.id)).size,saved.entities.length);
+      assert.ok(saved.entities.every(e=>saved.bim.some(b=>b.entityId===e.id)));
+      const before=saved.entities;
+      act(()=>current.importProjectFile(current.exportProjectFile()));
+      assert.deepEqual(saved.entities,before,"Save and reopen keeps all geometry and rendering fields");
+    }
     act(() => current.addEntityWithBim(mass.entity,mass.bim));
     act(() => current.updateEntity(mass.entity.id,{height:6}));
     assert.equal(saved.bim.find(b => b.entityId===mass.entity.id).quantity,mass.bim.quantity*2);

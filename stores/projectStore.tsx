@@ -13,6 +13,7 @@ import { distance, entitiesBounds, entityCenter, makeId, transformEntityAround, 
 import { mirrorEntity, offsetEntity, polarTransformEntity, trimOrExtendLine, type LineEditMode, type MirrorAxis } from "@/core/cad/modify";
 import { isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
 import { syncFacadePanels } from "@/core/cad/facadePanels";
+import { designStudy, type Study } from "@/core/cad/designStudies";
 import { editFootprint, footprintArea } from "@/core/cad/massing";
 import { applyTerrainPreset, createTerrainGrid } from "@/engines/terrain/terrainEngine";
 import {
@@ -116,6 +117,7 @@ type Store = ProjectState & {
   exportProjectFile: () => ProjectFile;
   importProjectFile: (file: ProjectFile) => void;
   resetProject: () => void;
+  openStudy: (style: Study) => void;
   createProject: (options: NewProjectOptions) => void;
   clearProject: () => void;
 };
@@ -178,93 +180,11 @@ const initialProject: ProjectState = {
     { id: "layer-lighting", name: "Beleuchtung", color: "#d89b2b", visible: true, locked: false, printable: true, opacity: 1, elevation: 0 },
     { id: "layer-dimensions", name: "Bemaßung", color: "#6e2940", visible: true, locked: false, printable: true, opacity: 1, elevation: 0 }
   ],
-  entities: [
-    {
-      id: "site-1",
-      kind: "surface",
-      shape: "rectangle",
-      name: "Grundstück",
-      points: [],
-      position: { x: 0, y: 0 },
-      width: 16,
-      depth: 11,
-      height: 0.1,
-      rotation: 0,
-      layerId: "layer-site",
-      materialId: "mat-lawn",
-      visible: true,
-      locked: true
-    },
-    {
-      id: "house-1",
-      kind: "building",
-      shape: "rectangle",
-      name: "Wohnhaus",
-      points: [],
-      position: { x: -2.4, y: -1.1 },
-      width: 6,
-      depth: 4,
-      height: 3.2,
-      rotation: 0,
-      layerId: "layer-building",
-      materialId: "mat-concrete",
-      visible: true,
-      locked: false
-    },
-    {
-      id: "terrace-1",
-      kind: "surface",
-      shape: "rectangle",
-      name: "Terrasse",
-      points: [],
-      position: { x: 3.3, y: 2.6 },
-      width: 5,
-      depth: 3,
-      height: 0.18,
-      rotation: 0,
-      layerId: "layer-paths",
-      materialId: "mat-natural-stone",
-      visible: true,
-      locked: false
-    },
-    {
-      id: "wall-1",
-      kind: "wall",
-      shape: "line",
-      name: "Gartenmauer",
-      points: [{ x: -6, y: 4 }, { x: 1, y: 4 }],
-      position: { x: -2.5, y: 4 },
-      width: 0.25,
-      depth: 7,
-      height: 1.1,
-      rotation: 0,
-      layerId: "layer-building",
-      materialId: "mat-natural-stone",
-      visible: true,
-      locked: false
-    },
-    {
-      id: "plant-1",
-      kind: "plant",
-      shape: "symbol",
-      name: "Solitärahorn",
-      points: [],
-      position: { x: 5.2, y: -2.8 },
-      width: 2.4,
-      depth: 2.4,
-      height: 4.2,
-      rotation: 0,
-      layerId: "layer-planting",
-      visible: true,
-      locked: false
-    }
-  ],
-  bim: [
-    { entityId: "house-1", category: "Gebäude", classification: "AGD-20", phase: "Bestand", unit: "m²", quantity: 24, wastePercent: 0, unitPrice: 0, laborUnitPrice: 0, carbonKgPerUnit: 0, maintenanceCycle: "jährlich", custom: { status: "Bestand" } },
-    { entityId: "terrace-1", category: "Terrasse", classification: "AGD-31", phase: "Neubau", unit: "m²", quantity: 15, wastePercent: 7, unitPrice: 115, laborUnitPrice: 58, carbonKgPerUnit: 18, lifespanYears: 35, maintenanceCycle: "jährlich", warrantyYears: 5, custom: { material: "Naturstein" } },
-    { entityId: "wall-1", category: "Mauer", classification: "AGD-22", phase: "Neubau", unit: "m", quantity: 7, wastePercent: 5, unitPrice: 290, laborUnitPrice: 145, carbonKgPerUnit: 42, lifespanYears: 50, maintenanceCycle: "mehrjährig", warrantyYears: 5, custom: { material: "Naturstein" } }
-  ]
+  entities: [],
+  bim: []
 };
+
+const starter = designStudy(initialProject, "terrace");
 
 export function createNewProjectState(options: NewProjectOptions): ProjectState {
   const width = Math.min(200, Math.max(3, Number.isFinite(options.width) ? options.width : 20));
@@ -438,11 +358,10 @@ function normalizeProject(project: ProjectState): ProjectState {
       points: entity.points ?? [],
       fillColor: entity.fillColor,
       strokeColor: entity.strokeColor,
-      opacity: entity.opacity ?? 1,
-      strokeWidth: entity.strokeWidth ?? entity.width,
-      linePattern: entity.linePattern ?? "solid",
-      elevationOffset: Number.isFinite(entity.elevationOffset) ? Math.min(200, Math.max(-50, entity.elevationOffset!)) : 0,
-      metadata: entity.metadata ?? {}
+      // Preserve omitted rendering defaults. In particular a polygon's width
+      // is its footprint, never the line weight of its outline.
+      elevationOffset: entity.elevationOffset === undefined ? undefined :
+        Number.isFinite(entity.elevationOffset) ? Math.min(200, Math.max(-50, entity.elevationOffset)) : 0
     })),
     projectCurrency: "EUR",
     vatPercent: Number.isFinite(project.vatPercent) ? project.vatPercent : 20,
@@ -487,7 +406,7 @@ const PersistenceContext = createContext<ProjectPersistenceState>(INITIAL_PROJEC
 
 export function ProjectStoreProvider({ children }: { children: ReactNode }) {
   const [internal, setInternal] = useState<InternalState>({
-    project: initialProject,
+    project: starter,
     undo: [],
     redo: [],
     history: []
@@ -1098,11 +1017,14 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
       },
       resetProject: () => {
         setInternal(current => ({
-          project: cloneProject(initialProject),
+          project: cloneProject(starter),
           undo: [...current.undo, { label: "Projekt zurückgesetzt", snapshot: cloneProject(current.project) }].slice(-80),
           redo: [],
           history: [{ id: makeId("history"), label: "Projekt zurückgesetzt", timestamp: Date.now() }, ...current.history].slice(0, 30)
         }));
+      },
+      openStudy: style => {
+        commit("Beispiel geöffnet", () => ({ ...designStudy(initialProject,style), id:makeId("project") }));
       },
       createProject: options => {
         setInternal(current => ({
