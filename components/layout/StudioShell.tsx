@@ -8,7 +8,7 @@ import { DetailToolsPanel } from "@/components/cad/DetailToolsPanel";
 import { ProfessionalCadPanel } from "@/components/cad/ProfessionalCadPanel";
 import { LayerDimensionPanel } from "@/components/cad/LayerDimensionPanel";
 import { AdvancedModifyPanel } from "@/components/cad/AdvancedModifyPanel";
-import { ArchitectureOpeningsPanel } from "@/components/architecture/ArchitectureOpeningsPanel";
+import { ArchitectureStudio } from "@/components/architecture/ArchitectureStudio";
 import { ThreeViewport } from "@/components/render/ThreeViewport";
 import { ElevationViewport } from "@/components/render/ElevationViewport";
 import { RenderSettingsPanel } from "@/components/render/RenderSettingsPanel";
@@ -49,6 +49,13 @@ const tools: Array<{ id: CadTool; label: string; icon: string }> = [
   { id: "dimension", label: "Bemaßung", icon: "↔" }
 ];
 
+const workspaces = [
+  ["architecture", "Architektur"], ["cad", "Zeichnen"], ["landscape", "Landschaft"],
+  ["visual", "3D & KI"], ["project", "Projekt"]
+] as const;
+type Workspace = typeof workspaces[number][0];
+const quickTools: CadTool[] = ["select", "pan", "line", "rectangle", "wall"];
+
 export function StudioShell() {
   const store = useProjectStore();
   const persistence = useProjectPersistence();
@@ -84,6 +91,7 @@ export function StudioShell() {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [structuralOpen, setStructuralOpen] = useState(false);
+  const [workspace, setWorkspace] = useState<Workspace>("architecture");
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("Neues Gartenprojekt");
   const [newProjectWidth, setNewProjectWidth] = useState(20);
@@ -207,7 +215,7 @@ export function StudioShell() {
             <button type="button" aria-haspopup="dialog" disabled={!store.isHydrated} onClick={() => setStructuralOpen(true)}>Statik &amp; Tragwerk</button>
           </nav>
           <div className="topActions" aria-label="CAD-Werkzeuge">
-            {tools.map(tool => (
+            {tools.filter(tool => quickTools.includes(tool.id)).map(tool => (
               <button
                 key={tool.id}
                 type="button"
@@ -219,6 +227,9 @@ export function StudioShell() {
                 <span>{tool.label}</span>
               </button>
             ))}
+            <details className="studioMore"><summary>Weitere Werkzeuge</summary><div>
+              {tools.filter(tool => !quickTools.includes(tool.id)).map(tool => <button key={tool.id} type="button" className={activeTool === tool.id ? "active" : ""} onClick={() => setTool(tool.id)}>{tool.icon} {tool.label}</button>)}
+            </div></details>
           </div>
           <div className="cadControlRow">
             <button type="button" disabled={!canUndo} onClick={undo} title="Strg/Cmd + Z">↶ Rückgängig</button>
@@ -234,14 +245,14 @@ export function StudioShell() {
               </select>
             </label>
             <div className="versionIndicator" title={STUDIO_BUILD_LABEL}>V3.1 Professional CAD · {STUDIO_PACKAGE_VERSION}</div>
-            <div className="fileActions">
+            <details className="studioMore fileActions"><summary>Projektdatei</summary><div>
               <button type="button" className="newProjectAction" onClick={() => setNewProjectOpen(true)}>＋ Neues Projekt</button>
               <button type="button" onClick={() => fileInput.current?.click()}>Projekt öffnen</button>
               <button type="button" onClick={exportProject}>.algreen speichern</button>
               <button type="button" onClick={exportPdfPlan}>PDF exportieren</button>
               <button type="button" className="dangerAction" onClick={startBlankProject}>Zeichnung leeren</button>
               <input ref={fileInput} type="file" accept=".algreen,.json,application/json" onChange={importProject} hidden />
-            </div>
+            </div></details>
           </div>
           <div className="studioFeedback">
             <small
@@ -265,19 +276,16 @@ export function StudioShell() {
 
       <section className="studioGrid">
         <div className="leftColumn">
-          <FoundationPanel />
-          <MediaImportPanel />
-          <ProfessionalCadPanel />
-          <ArchitectureOpeningsPanel />
-          <LayerDimensionPanel />
-          <AdvancedModifyPanel />
-          <DetailToolsPanel />
-          <LibraryPanel />
-          <TerrainPanel />
-          <PlantIntelligencePanel />
-          <RenderSettingsPanel />
-          <GardenDesignerPanel />
-          <GardenAI />
+          <nav className="workspaceNav" aria-label="Arbeitsbereiche">
+            {workspaces.map(([id, label]) => <button key={id} type="button" aria-pressed={workspace === id} onClick={() => setWorkspace(id)}>{label}</button>)}
+          </nav>
+          <div className="workspacePanels">
+            <div hidden={workspace !== "architecture"}><ArchitectureStudio /></div>
+            <div hidden={workspace !== "cad"}><ProfessionalCadPanel /><LayerDimensionPanel /><AdvancedModifyPanel /><DetailToolsPanel /></div>
+            <div hidden={workspace !== "landscape"}><LibraryPanel /><TerrainPanel /><PlantIntelligencePanel /></div>
+            <div hidden={workspace !== "visual"}><RenderSettingsPanel /><GardenDesignerPanel /><GardenAI /></div>
+            <div hidden={workspace !== "project"}><FoundationPanel /><MediaImportPanel /></div>
+          </div>
         </div>
         <div className={`workspace view-${viewMode}`}>
           {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} />}

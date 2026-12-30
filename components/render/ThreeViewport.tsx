@@ -394,6 +394,18 @@ export function ThreeViewport() {
         continue;
       }
 
+      if (entity.shape === "polygon" && entity.kind === "building" && entity.metadata?.objectType === "custom-building" && entity.points.length >= 3) {
+        // CAD points are world-space; shape Y is negated before rotating onto the X/Z plane.
+        const shape = new THREE.Shape();
+        entity.points.forEach((point, index) => index === 0 ? shape.moveTo(point.x, -point.y) : shape.lineTo(point.x, -point.y));
+        shape.closePath();
+        const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(.1, entity.height), bevelEnabled: false });
+        geometry.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
+        mesh.position.y = baseY; mesh.castShadow = true; mesh.receiveShadow = true;
+        entityGroup.add(mesh); finishEntity(); continue;
+      }
+
       if (entity.shape === "line" || entity.shape === "polyline") {
         entityGroup.position.y = baseY;
         for (let index = 1; index < entity.points.length; index += 1) {

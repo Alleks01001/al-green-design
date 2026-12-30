@@ -29,6 +29,8 @@ const TOOL_HELP: Record<string, string> = {
   hexagon: "Mittelpunkt und Größe des Sechsecks setzen",
   star: "Mittelpunkt und Größe des Sterns setzen",
   wall: "Startpunkt und Endpunkt der Wand oder Mauer setzen",
+  "wall-chain": "Wandpunkte setzen · Enter schließt die Wandkette ab",
+  "building-outline": "Gebäudeecken setzen · Enter schließt den Grundriss ab",
   fence: "Startpunkt und Endpunkt des Zauns setzen",
   hedge: "Startpunkt und Endpunkt der Hecke setzen",
   path: "Startpunkt und Endpunkt des Weges setzen",
@@ -214,7 +216,7 @@ export function CadCanvas() {
   function getDrawingSnap(raw: Vec2, excludeIds: string[] = []) {
     const snapped = getSnapped(raw, excludeIds);
     const origin = draftPoints.at(-1);
-    const supportsOrtho = ["line", "polyline", "polygon", "wall", "fence", "hedge", "path", "dimension"].includes(activeTool);
+    const supportsOrtho = ["line", "polyline", "polygon", "wall", "wall-chain", "fence", "hedge", "path", "dimension"].includes(activeTool);
     if (!orthogonalMode || !origin || !supportsOrtho || (snapped.mode !== null && snapped.mode !== "grid")) return snapped;
     return { ...snapped, point: constrainToAngle(snapped.point, origin), mode: null };
   }
@@ -232,22 +234,26 @@ export function CadCanvas() {
 
   function completePolyline() {
     if (draftPoints.length < 2) return;
-    const polygon = activeTool === "polygon";
+    const building = activeTool === "building-outline";
+    const polygon = activeTool === "polygon" || building;
+    const wall = activeTool === "wall-chain";
     if (polygon && draftPoints.length < 3) return;
     const id = makeId(polygon ? "polygon" : "polyline");
     const shape = polygon ? "polygon" : "polyline";
     const draftEntity: CadEntity = {
       id,
-      kind: polygon ? "surface" : "path",
+      kind: building ? "building" : wall ? "wall" : polygon ? "surface" : "path",
       shape,
-      name: polygon ? "Neues Polygon" : "Neue Polylinie",
+      name: building ? "Freier Gebäudegrundriss" : wall ? "Neue Wandkette" : polygon ? "Neues Polygon" : "Neue Polylinie",
       points: draftPoints,
       position: { x: 0, y: 0 },
-      width: polygon ? Math.max(...draftPoints.map(point => point.x)) - Math.min(...draftPoints.map(point => point.x)) : 0.18,
+      width: wall ? .25 : polygon ? Math.max(...draftPoints.map(point => point.x)) - Math.min(...draftPoints.map(point => point.x)) : 0.18,
       depth: polygon ? Math.max(...draftPoints.map(point => point.y)) - Math.min(...draftPoints.map(point => point.y)) : polylineLength(draftPoints),
-      height: polygon ? 0.08 : 0.05,
+      height: building ? 3 : wall ? 3 : polygon ? 0.08 : 0.05,
       rotation: 0,
-      layerId: activeLayerId,
+      layerId: (wall || building) && layers.some(l => l.id === "layer-building" && l.visible && !l.locked) ? "layer-building" : activeLayerId,
+      ...(building ? { materialId: "mat-concrete", metadata: { objectType: "custom-building", roofStyle: "flat" } } : {}),
+      ...(wall ? { strokeWidth: .25, materialId: "mat-concrete", metadata: { objectType: "wall" } } : {}),
       fillColor: polygon ? "#9f7658" : undefined,
       strokeColor: "#5f1526",
       strokeWidth: polygon ? 0.05 : 0.18,
@@ -255,8 +261,9 @@ export function CadCanvas() {
       visible: true,
       locked: false
     };
-    addEntity({ ...draftEntity, position: entityCenter(draftEntity) }, polygon ? "Polygon erstellt" : "Polylinie erstellt");
+    addEntity({ ...draftEntity, position: entityCenter(draftEntity) }, building ? "Gebäudegrundriss erstellt" : wall ? "Wandkette erstellt" : polygon ? "Polygon erstellt" : "Polylinie erstellt");
     setDraftPoints([]);
+    if (building || wall) store.setTool("select");
   }
 
   function createFromPoint(point: Vec2) {
@@ -282,7 +289,7 @@ export function CadCanvas() {
       return;
     }
 
-    if (activeTool === "polyline" || activeTool === "polygon") {
+    if (activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") {
       setDraftPoints(current => [...current, point]);
       return;
     }
@@ -345,7 +352,7 @@ export function CadCanvas() {
         position: midpoint,
         width: isFence ? .1 : isHedge ? .55 : .25,
         depth: segmentLength,
-        height: isFence ? 1.3 : isHedge ? 1.5 : 1,
+        height: isFence ? 1.3 : isHedge ? 1.5 : 3,
         rotation: 0,
         layerId: isHedge && layers.some(layer => layer.id === "layer-planting")
           ? "layer-planting"
@@ -477,7 +484,7 @@ export function CadCanvas() {
       return;
     }
 
-    if (["line", "polyline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
+    if (["line", "polyline", "wall-chain", "building-outline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
       createFromPoint(snapped.point);
     }
   }
@@ -494,7 +501,7 @@ export function CadCanvas() {
       setDrag({ type: "freehand", points: [raw] });
       return;
     }
-    if (["line", "polyline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
+    if (["line", "polyline", "wall-chain", "building-outline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
       createFromPoint(getDrawingSnap(raw).point);
       return;
     }
@@ -642,7 +649,7 @@ export function CadCanvas() {
         setDraftPoints([]);
         setDrag(null);
         setSelectedIds([]);
-      } else if (event.key === "Enter" && (activeTool === "polyline" || activeTool === "polygon")) {
+      } else if (event.key === "Enter" && (activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline")) {
         completePolyline();
       }
     }
@@ -945,9 +952,9 @@ export function CadCanvas() {
         <span>Layer {activeLayer?.name ?? "–"}</span>
         <span>Höhe {(activeLayer?.elevation ?? 0) >= 0 ? "+" : "−"}{Math.abs(activeLayer?.elevation ?? 0).toFixed(2)} m</span>
       </div>
-      {(activeTool === "polyline" || activeTool === "polygon") && draftPoints.length >= 2 && (
+      {(activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") && draftPoints.length >= 2 && (
         <div className="draftActions">
-          <button type="button" disabled={activeTool === "polygon" && draftPoints.length < 3} onClick={completePolyline}>✓ {activeTool === "polygon" ? "Polygon" : "Polylinie"} fertig</button>
+          <button type="button" disabled={(activeTool === "polygon" || activeTool === "building-outline") && draftPoints.length < 3} onClick={completePolyline}>✓ {activeTool === "building-outline" ? "Grundriss" : activeTool === "wall-chain" ? "Wand" : activeTool === "polygon" ? "Polygon" : "Polylinie"} fertig</button>
           <button type="button" onClick={() => setDraftPoints(current => current.slice(0, -1))}>Punkt zurück</button>
           <button type="button" onClick={() => setDraftPoints([])}>Abbrechen</button>
         </div>
@@ -994,10 +1001,10 @@ export function CadCanvas() {
 
           {draftPoints.length > 0 && (
             <g className="draftGeometry">
-              {(activeTool === "polyline" || activeTool === "polygon") ? (
+              {(activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") ? (
                 <polyline
                   points={[...draftPoints, previewPoint].map(point => `${point.x * BASE_SCALE},${point.y * BASE_SCALE}`).join(" ")}
-                  fill={activeTool === "polygon" ? "rgba(159,118,88,.16)" : "none"}
+                  fill={activeTool === "polygon" || activeTool === "building-outline" ? "rgba(159,118,88,.16)" : "none"}
                   stroke="#d4823b"
                   strokeWidth={2.5 / zoom}
                   strokeDasharray={`${8 / zoom} ${5 / zoom}`}

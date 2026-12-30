@@ -383,6 +383,32 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioModules button,.studioModules a{min-height:44px;font-weight:800;font-size:12px;padding:8px 14px}
 .studioModules a{display:inline-flex;align-items:center;border:1px solid #813347;border-radius:9px;color:#f8e9e5;background:linear-gradient(#541022,#300713);text-decoration:none}
 .studioModules a:hover{border-color:#d49979}
+
+/* Workspaces keep tools contextual instead of stacking every panel in the sidebar. */
+.workspaceNav{display:flex;flex-wrap:wrap;gap:5px;padding:8px;background:#310711;border:1px solid #783247;border-radius:12px;flex-shrink:0}
+.workspaceNav button,.architectureTabs button{border:1px solid #ad8791;border-radius:8px;padding:8px 10px;font-weight:700;font-size:12px;background:#fff8f5;color:#582034;min-height:36px}
+.workspaceNav button{flex:1 0 auto;background:#501124;border-color:#873b52;color:#fbece7}
+.workspaceNav button[aria-pressed=true],.architectureTabs button[aria-pressed=true]{background:#922a46;border-color:#dba181;color:white}
+.workspacePanels>div:not([hidden]){display:flex;flex-direction:column;gap:12px}
+.architectureStudio{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:var(--shadow);min-width:0}
+.architectureStudio h4{margin:18px 0 8px;color:#68162b;font-size:13px}
+.architectureStudio label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:650;color:#603244;margin:8px 0}
+.architectureStudio select,.architectureStudio input{width:100%;min-width:0;border:1px solid #cdb3bb;border-radius:7px;padding:8px;background:white;color:#31121c}
+.architectureStudio input[type=color]{height:36px;padding:3px}
+.architectureStudio fieldset{margin:0;padding:8px;border:1px solid #dfccd1;border-radius:9px;min-width:0}
+.architectureStudio legend{font-weight:750;font-size:12px;padding:0 4px;overflow-wrap:anywhere}
+.architectureTabs{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0}
+.architectureTabs button{flex:1;padding:6px 5px}
+.architectureFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}
+.architecturePrimary{width:100%;background:#771c31;color:white;border:1px solid #a34a62;border-radius:8px;min-height:40px;font-weight:750;padding:8px}
+.architectureSecondary{width:100%;background:#fff8f5;color:#68162b;border:1px solid #c8a9b2;border-radius:8px;min-height:38px;font-weight:700;padding:8px;margin-top:6px}
+.architectureCoordinates summary{cursor:pointer;font-size:12px;color:#68162b;padding:5px 0}
+.studioMore{position:relative;font-size:12px;color:#f8e9e5}
+.studioMore summary{cursor:pointer;list-style-position:inside;border:1px solid #813347;border-radius:9px;padding:8px 10px;background:#440a17;white-space:nowrap;min-height:34px}
+.studioMore>div{position:absolute;top:100%;right:0;z-index:60;display:grid;grid-template-columns:repeat(2,max-content);gap:5px;background:#360711;padding:8px;border:1px solid #813347;border-radius:9px;box-shadow:var(--shadow)}
+.studioMore:not([open])>div{display:none}
+@media(max-width:1120px){.topActions,.cadControlRow{overflow:visible;flex-wrap:wrap}.studioMore>div{right:auto;left:0}}
+@media(max-width:760px){.leftColumn{order:0}.workspacePanels{max-height:42vh;overflow:auto}.studioMore>div{grid-template-columns:repeat(2,minmax(0,1fr));width:220px}.topbar{position:relative;max-height:none;overflow:visible}.topActions,.cadControlRow{overflow:visible}.architectureStudio{padding:12px}}
 .structuralWorkspace{width:min(1200px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;border:1px solid #d9c6ca;border-radius:20px;padding:24px;color:var(--text);background:var(--panel)}
 .structuralWorkspace::backdrop{background:rgba(33,3,10,.82)}
 .structuralWorkspaceHeader{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}

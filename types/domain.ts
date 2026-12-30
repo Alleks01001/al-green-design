@@ -9,7 +9,7 @@ export type CadTool =
   | "select" | "pan" | "move"
   | "line" | "polyline" | "freehand" | "rectangle" | "rounded" | "circle" | "ellipse" | "polygon"
   | "triangle" | "pentagon" | "hexagon" | "star"
-  | "wall" | "fence" | "hedge" | "path" | "terrace" | "bed" | "water" | "pool" | "stairs" | "plant" | "dimension";
+  | "wall" | "wall-chain" | "building-outline" | "fence" | "hedge" | "path" | "terrace" | "bed" | "water" | "pool" | "stairs" | "plant" | "dimension";
 export type SnapMode = "grid" | "endpoint" | "midpoint" | "center" | "intersection";
 export type DimensionMode = "aligned" | "horizontal" | "vertical";
 export type DimensionUnit = "m" | "cm" | "mm";

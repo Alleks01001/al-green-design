@@ -127,7 +127,7 @@ function EntityProperties({entity,allEntities,layers,onUpdate,onMove}:{entity:Ca
           <label>Konstruktionshöhe<input value={`${constructionElevation>=0?"+":"−"}${Math.abs(constructionElevation).toFixed(2)} m`} readOnly/></label>
         </div>}
     {entity.shape==="line"||entity.shape==="polyline"
-      ? <><label>Länge<input value={`${roundMetric(length)} m`} readOnly/></label><label>Dicke<input type="number" min="0.01" step="0.01" defaultValue={entity.width} onBlur={e=>onUpdate({width:Math.max(.01,n(e.target.value,entity.width))},"Breite geändert")}/></label></>
+      ? <><label>Länge<input value={`${roundMetric(length)} m`} readOnly/></label><label>Dicke<input type="number" min="0.01" step="0.01" defaultValue={entity.strokeWidth??entity.width} onBlur={e=>{const width=Math.max(.01,n(e.target.value,entity.width));onUpdate({width,strokeWidth:width},"Dicke geändert");}}/></label></>
       : <div className="propertyPair"><label>Breite<input type="number" min=".05" step=".05" defaultValue={entity.width} onBlur={e=>onUpdate({width:Math.max(.05,n(e.target.value,entity.width))},"Breite geändert")}/></label><label>Tiefe<input type="number" min=".05" step=".05" defaultValue={entity.depth} onBlur={e=>onUpdate({depth:Math.max(.05,n(e.target.value,entity.depth))},"Tiefe geändert")}/></label></div>}
     <div className="propertyPair">
       <label>Bauteilhöhe<input type="number" min="0" step=".05" defaultValue={entity.height} onBlur={e=>onUpdate({height:Math.max(0,n(e.target.value,entity.height))},"Höhe geändert")}/></label>

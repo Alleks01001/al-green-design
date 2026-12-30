@@ -52,7 +52,10 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
   const type=String(entity.metadata?.objectType??"");
   if(!["gable-house","flat-house","garage","shed"].includes(type))return false;
   const w=Math.max(.001,entity.width),d=Math.max(.001,entity.depth),h=Math.max(.001,entity.height);
-  const garage=type==="garage",pitched=type==="gable-house"||type==="shed";
+  const garage=type==="garage";
+  const configuredRoof=String(entity.metadata?.roofStyle??"");
+  const roofStyle=configuredRoof||((type==="gable-house"||type==="shed")?"gable":"flat");
+  const pitched=roofStyle==="gable";
   const shed=type==="shed" || (pitched && (entity.objectDefinitionId==="obj-architecture-garden-shed" || (w<4&&h<3.3)));
   const definition=MATERIAL_CATALOG.find(item=>item.id===entity.materialId);
   const timber=definition?.category==="wood"||shed;
@@ -64,9 +67,10 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
     if(surface==="glass"){m.bumpMap?.dispose();m.bumpMap=null;}
     m.name=key;materials.set(key,m);return key;
   };
+  const validColor=(value:unknown,fallback:string)=>typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;
   const wall=finish("facade",baseColor,timber?"timber":"plaster"), plinth=finish("plinth","#77746c","stone"),
-    roof=finish("roof",pitched?(shed?"#524d48":"#795043"):"#44484a",pitched?"roof":"metal",.78),
-    trim=finish("frame","#303432",undefined,.43,.12), sill=finish("sill","#9b9990","stone"),
+    roof=finish("roof",validColor(entity.metadata?.roofColor,pitched?(shed?"#524d48":"#795043"):"#44484a"),pitched?"roof":"metal",.78),
+    trim=finish("frame",validColor(entity.metadata?.frameColor,"#303432"),undefined,.43,.12), sill=finish("sill","#9b9990","stone"),
     glass=finish("glazing","#82969f","glass",.22,.05), door=finish("door",shed?"#674d39":"#414441",garage?"metal":"timber",.66);
   const addTriangle=(key:string,vertices:V[],uv:number[])=>{
     let batch=batches.get(key);if(!batch){batch={positions:[],normals:[],uvs:[]};batches.set(key,batch);}
@@ -87,12 +91,17 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
     quad(key,[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0],sx,sz,x0,-z1);
     quad(key,[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],sx,sz,x0,z0);
   };
-  const eave=pitched?h*(shed?.74:.72):h*.93;
+  const floorCount=garage||shed?1:Math.max(1,Math.min(4,Math.round(Number(entity.metadata?.storeys??(h>=6.4?2:1))||1)));
+  const sloped=roofStyle==="shed-roof"||roofStyle==="hip";
+  const roofRise=Number(entity.metadata?.roofRise??NaN);
+  const eave=Number.isFinite(roofRise)&&roofRise>0&&(pitched||sloped)
+    ? Math.max(h*.4,Math.min(h*.94,h-roofRise))
+    : pitched?h*(shed?.74:.72):sloped?h*.78:h*.93;
   const margin=pitched?Math.min(.26,w*.035,d*.035):Math.min(.11,w*.025,d*.025);
   const aw=w-2*margin,ad=d-2*margin,t=Math.min(.25,aw*.045,ad*.045,eave*.1),baseH=garage?Math.min(.025,eave*.01):Math.min(.22,eave*.08);
-  const cap= Math.min(.13,h*.035), twoStoreys=!garage&&!shed&&eave>=4.6;
+  const cap= Math.min(.13,h*.035), twoStoreys=floorCount>1;
   box(plinth,0,baseH/2,0,aw,baseH,ad);
-  if(twoStoreys)box(plinth,0,eave*.5,0,aw-2*t,Math.min(.18,eave*.035),ad-2*t);
+  if(twoStoreys)for(let floor=1;floor<floorCount;floor++)box(plinth,0,eave*floor/floorCount,0,aw-2*t,Math.min(.18,eave*.035),ad-2*t);
 
   // wall-local X along a facade; positive depth into the building. A vertical
   // strip decomposition leaves actual holes in the wall around each opening.
@@ -124,7 +133,7 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
 
   function openings(length:number,front:boolean,side:boolean):Opening[]{
     const result:Opening[]=[];
-    const height=twoStoreys?eave*.5:eave;
+    const height=eave/floorCount;
     const windowH=Math.min(1.55,height*.48),bottom=Math.max(baseH,height*.29);
     const ww=Math.min(side?1.5:1.75,length*.24);
     const win=(x:number,b:number,width=ww,wh=windowH)=>result.push({x,bottom:b,width,height:wh,type:"window"});
@@ -132,12 +141,16 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
     if(shed){if(front&&!side)result.push({x:0,bottom:baseH,width:length*.48,height:(eave-baseH)*.90,type:"door"});else if(side)win(0,bottom,Math.min(.8,length*.38),windowH);return result;}
     // Doors / ground-floor windows and a second row at the upper floor.
     if(front&&!side){result.push({x:0,bottom:baseH,width:Math.min(1.2,length*.15),height:Math.min(2.2,height*.78),type:"door"});win(-length*.30,bottom);win(length*.30,bottom);}
-    else if(type==="flat-house"&&!side){
+    else if((type==="flat-house"||entity.metadata?.facadeStyle==="glazed")&&!side){
       // Deep-set floor-to-ceiling glazing on the garden facade.
       win(-length*.25,baseH,Math.min(3.2,length*.37),Math.min(2.35,eave-baseH-.12));
       win(length*.25,baseH,Math.min(3.2,length*.37),Math.min(2.35,eave-baseH-.12));
-    }else {win(-length*.24,bottom);win(length*.24,bottom);}
-    if(twoStoreys){win(-length*.30,height+bottom);win(0,height+bottom);win(length*.30,height+bottom);}
+    }else {
+      const count=side?Math.max(0,Math.min(6,Math.round(Number(entity.metadata?.sideWindows??2))||0)):2;
+      const windowWidth=Math.min(ww,length/Math.max(1,count)*.65);
+      for(let i=0;i<count;i++)win(-length/2+length*(i+1)/(count+1),bottom,windowWidth);
+    }
+    for(let floor=1;floor<floorCount;floor++){win(-length*.30,height*floor+bottom);win(0,height*floor+bottom);win(length*.30,height*floor+bottom);}
     return result;
   }
   // Upper and lower rows can share X ranges. Split facades by floor before
@@ -147,8 +160,10 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
     const length=axis==="x"?aw:ad-2*t;
     const ops=openings(length,front,side);
     if(twoStoreys){
-      facade(axis,sign,ops.filter(o=>o.bottom<eave/2),baseH,eave/2);
-      facade(axis,sign,ops.filter(o=>o.bottom>=eave/2),eave/2,eave);
+      for(let floor=0;floor<floorCount;floor++){
+        const bottom=floor===0?baseH:eave*floor/floorCount,top=eave*(floor+1)/floorCount;
+        facade(axis,sign,ops.filter(o=>o.bottom>=bottom&&o.bottom<top),bottom,top);
+      }
     }else facade(axis,sign,ops,baseH,eave);
   }
   buildFacade("x",-1,true,false);buildFacade("x",1,false,false);buildFacade("z",-1,false,true);buildFacade("z",1,false,true);
@@ -176,6 +191,22 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
     for(const sign of [-1,1]){
       box(trim,sign*(w/2-gutter/2),y-cap-gutter/2,0,gutter,gutter,d);
       box(trim,sign*(aw/2+pipe/2),y/2,-ad*.42,pipe,y,pipe);
+    }
+  }else if(sloped){
+    // Pult- und Zeltdächer mit geschlossenen Giebel-/Anschlussflächen.
+    const low=Math.max(eave,h-cap-(h-eave)*.8),high=h-cap,wx=w/2,dz=d/2;
+    if(roofStyle==="shed-roof"){
+      quad(roof,[-wx,low,-dz],[-wx,low,dz],[wx,high,dz],[wx,high,-dz],d,Math.hypot(w,high-low));
+      for(const z of [-ad/2,ad/2]){
+        const a:V=[-aw/2,eave,z],b:V=[aw/2,eave,z],c:V=[aw/2,high,z],f:V=[-aw/2,low,z];
+        if(z>0)quad(wall,a,b,c,f,aw,high-eave);else quad(wall,b,a,f,c,aw,high-eave);
+      }
+      box(wall,aw/2-t/2,(eave+high)/2,0,t,high-eave,ad);
+      box(wall,-aw/2+t/2,(eave+low)/2,0,t,low-eave,ad);
+    }else{
+      const apex:V=[0,h,0],corners:V[]=[[-wx,low,-dz],[-wx,low,dz],[wx,low,dz],[wx,low,-dz]];
+      for(let i=0;i<4;i++){const a=corners[i],b=corners[(i+1)%4];addTriangle(roof,[a,b,apex],[0,0,i%2? w:d,0,(i%2?w:d)/2,Math.hypot(Math.min(w,d)/2,h-low)]);}
+      box(wall,0,(eave+low)/2,0,aw,low-eave,ad);
     }
   }else{
     box(roof,0,(eave+h)/2,0,w,h-eave,d);

@@ -19,8 +19,27 @@ const {filterObjects,matchesSearch,objectScopes}=require("@/data/objects/search"
 const {MATERIAL_CATALOG}=require("@/data/materials/catalog");
 const {PLANT_CATALOG}=require("@/data/plants/catalog");
 const {addDetailedObject}=require("@/components/render/detailedObjects");
+const {addDetailedBuilding}=require("@/components/render/detailedBuildings");
 const {addDetailedPlant}=require("@/components/render/detailedPlants");
 const {uniformBeamForces,isStructuralCandidate}=require("@/core/platform/preliminaryStatics");
+
+// Every configurable roof must have finite geometry and a roof surface visible from above.
+for(const roofStyle of ["gable","flat","shed-roof","hip"]){
+  const entity={kind:"building",width:10,depth:8,height:9,rotation:0,metadata:{objectType:"gable-house",roofStyle,storeys:3,roofRise:2,sideWindows:4,roofColor:"#123456",frameColor:"#654321"}};
+  const group=new THREE.Group(),base=new THREE.MeshStandardMaterial({color:"#dddddd"});
+  assert.equal(addDetailedBuilding(group,entity,base,false),true);
+  group.updateMatrixWorld(true);
+  const roof=group.getObjectByName("building:roof");
+  assert.ok(roof,roofStyle+" roof missing");
+  for(const x of [-2,2])assert.ok(new THREE.Raycaster(new THREE.Vector3(x,12,0),new THREE.Vector3(0,-1,0)).intersectObject(roof).length,roofStyle+" roof face missing");
+  assert.equal(roof.material.color.getHexString(),"123456");
+  assert.equal(group.getObjectByName("building:frame").material.color.getHexString(),"654321");
+  assert.ok(group.children.length<=7);
+  for(const mesh of group.children){
+    assert.ok([...mesh.geometry.attributes.position.array,...mesh.geometry.attributes.normal.array].every(Number.isFinite));
+    mesh.geometry.dispose();mesh.material.map?.dispose();mesh.material.bumpMap?.dispose();mesh.material.dispose();
+  }
+}
 
 assert.equal(new Set(OBJECT_CATALOG.map(x=>x.id)).size,OBJECT_CATALOG.length,"Object IDs must be unique");
 assert.equal(EXTENDED_OBJECT_CATALOG.length,49);
