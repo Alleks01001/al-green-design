@@ -342,7 +342,7 @@ export function StudioShell() {
     setActionMessage(`${preset.name} erstellt · nächste Linie kann direkt gezeichnet werden.`);
   }
 
-  function placeCatalog(point: Vec2, clicked?: CadEntity) {
+  function placeCatalog(point: Vec2, clicked?: CadEntity, support?: number) {
     if (facade) {
       if (!clicked || store.layers.find(l => l.id === clicked.layerId)?.locked) {
         setActionMessage("Eine nicht gesperrte Wand anklicken."); return;
@@ -366,7 +366,10 @@ export function StudioShell() {
     if (layer && (layer.locked || !layer.visible)) { setActionMessage("Ziel-Layer ist gesperrt oder ausgeblendet. In Eigenschaften aktivieren."); return; }
     if (result.wallHeight) store.updateEntity(result.wallHeight.id, { height: result.wallHeight.height }, "Wandhöhe für Öffnung angepasst");
     const offset = drawing3d && Number.isFinite(settings.elevation) ? Math.min(200, Math.max(-50, settings.elevation)) : 0;
-    const entity = cut ? onStorey(result.entity, cut, layer) :
+    const autoFloor = !cut && offset === 0 && support !== undefined && result.entity.kind === "furniture";
+    const entity = cut ? onStorey(result.entity, cut, layer) : autoFloor ?
+      { ...result.entity, elevationOffset: Number((support - (layer?.elevation ?? 0)).toFixed(6)),
+        metadata: {...result.entity.metadata,drawingPlane:true} } :
       { ...result.entity, elevationOffset: result.entity.elevationOffset ?? offset };
     store.addEntityWithBim(entity, result.bim, `${placement.name} platziert`);
     setActionMessage(null);
@@ -506,7 +509,7 @@ export function StudioShell() {
           </div>
           <div className="toolGroup" aria-label="Baukörper in 3D zeichnen">
             {buildingTools.map(([id, label]) => <button key={id} type="button" aria-pressed={activeTool === id}
-              onClick={() => startMassing(id)}>{label}</button>)}
+              onClick={() => { setFootprintUse("building"); startMassing(id); }}>{label}</button>)}
           </div>
           <button type="button" disabled={!canEdit} onClick={() => { store.duplicateSelected(); chooseTool("select"); }}>Duplizieren</button>
           <button type="button" disabled={!canEdit} onClick={() => { store.deleteSelected(); chooseTool("select"); }}>Löschen</button>
@@ -579,6 +582,11 @@ export function StudioShell() {
           </div>
         </div>
         {selectedMassing && canEdit && !activeMassing && !placement && !walkMode && <div className="massingSelection" aria-label="Baukörper bearbeiten">
+          {!cut && <button type="button" onClick={() => {
+            const level = (layers.find(l => l.id === selectedMassing.layerId)?.elevation ?? 0) + (selectedMassing.elevationOffset ?? 0);
+            switchLevel(Number(level.toFixed(5)));
+            setViewMode("3d");
+          }}>Innen ausbauen</button>}
           <button type="button" aria-pressed={editMassing} onClick={() => { chooseTool("select"); setEditMassing(!editMassing); setViewMode("3d"); }}>Ecken bearbeiten</button>
           <button type="button" disabled={(selectedMassing.elevationOffset ?? 0) + selectedMassing.height > 200} onClick={() => { chooseTool("select"); setLevelBase(null); store.stackStorey(); }}>Geschoss kopieren</button>
           <Metric name="Höhe (m)" min={.1} max={1000} value={selectedMassing.height} onCommit={height => patchMassing({ height })} />

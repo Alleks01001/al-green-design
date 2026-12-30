@@ -301,7 +301,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
   footprintLabel?: string;
   linePreset?: LinearCatalogSelection | null;
   onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
-  onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
+  onCatalogPlace?: (point: Vec2, entity?: CadEntity, support?: number) => void;
   massingSettings?: MassingSettings;
   onMassingPlace?: (points: Vec2[]) => boolean;
   onMassingWall?: (start: Vec2, end: Vec2) => void;
@@ -488,6 +488,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         geometry.rotateX(-Math.PI / 2);
         const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
         mesh.position.y = baseY; mesh.receiveShadow = true; mesh.castShadow = true; entityGroup.add(mesh);
+        if (entity.metadata?.landscapeType === "terrace") mesh.userData.supportY = baseY + entity.height;
         if (entity.metadata?.landscapeType === "bed") addBedPlanting(entityGroup, entity, baseY + entity.height, renderSettings.quality);
         finishEntity(); continue;
       }
@@ -503,6 +504,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
           geometry.rotateX(-Math.PI / 2);
           const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
           mesh.position.y = y; mesh.castShadow = true; mesh.receiveShadow = true; entityGroup.add(mesh);
+          if (hollow && y === baseY) mesh.userData.supportY = y + depth;
         };
         if (hollow) {
           const thickness = slabDepth(entity);
@@ -565,6 +567,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     }
 
     let frame = 0;
+    let needsFrame = true;
     let pointerDown = false;
     let pointerMoved = false;
     let pointerOrigin = { x: 0, y: 0 };
@@ -644,6 +647,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       return layer && !layer.locked && layer.visible;
     };
     function showMassing(points: Vec2[], close = false, y = massingY()) {
+      needsFrame = true;
       const vertices = close && points.length > 2 ? [...points, points[0]] : points;
       preview.geometry.dispose();
       preview.geometry = new THREE.BufferGeometry().setFromPoints(vertices.map(p => new THREE.Vector3(p.x, y + .025, p.y)));
@@ -715,7 +719,8 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     draftActions.current = { finish: finishMassing, cancel: cancelMassing, back: previousPoint };
     window.addEventListener("keydown", massingKey, true);
 
-    function rayAt(event: PointerEvent) {
+    type ScreenPoint = Pick<PointerEvent, "clientX" | "clientY">;
+    function rayAt(event: ScreenPoint) {
       const bounds = renderer.domElement.getBoundingClientRect();
       const pointer = new THREE.Vector2((event.clientX - bounds.left) / Math.max(1, bounds.width) * 2 - 1,
         -(event.clientY - bounds.top) / Math.max(1, bounds.height) * 2 + 1);
@@ -729,21 +734,27 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         let current: THREE.Object3D | null = hit.object;
         if (current.userData.pickable === false) continue;
         while (current && current !== group) {
-          if (typeof current.userData.entityId === "string") return { id: current.userData.entityId as string, point: hit.point };
+          if (typeof current.userData.entityId === "string") {
+            const surface = hit.object.userData.supportY;
+            const support = typeof surface === "number" && Math.abs(hit.point.y - surface) < .001 ? surface - datum : undefined;
+            return { id: current.userData.entityId as string, point: hit.point, support };
+          }
           current = current.parent;
         }
       }
       return null;
     }
-    function groundAt(event: PointerEvent, y = 0) {
+    function groundAt(event: ScreenPoint, y = 0) {
       return rayAt(event).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
     }
     function resetGesture() {
+      needsFrame = true;
       for (const item of movingGroups) item.object.position.copy(item.origin);
       movingGroups = []; moveIds = []; dragStart = null; pointerDown = false;
     }
 
     function updateCamera() {
+      needsFrame = true;
       const horizontal = Math.cos(elevation) * radius;
       camera.position.set(Math.sin(azimuth) * horizontal, Math.sin(elevation) * radius, Math.cos(azimuth) * horizontal)
         .add(targetRef.current);
@@ -764,7 +775,40 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       updateCamera();
     };
 
+    // Never let the first finger of a pinch finish a line, place an object or move a vertex.
+    const fingers = new Map<number, ScreenPoint>();
+    let navigating = false;
+    function pinch() {
+      const [a,b] = Array.from(fingers.values());
+      if (!a || !b || fingers.size !== 2) return null;
+      return {
+        clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2,
+        distance: Math.max(12, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY))
+      };
+    }
+    function finishTouch(event: PointerEvent) {
+      if (!fingers.delete(event.pointerId) || !navigating) return false;
+      if (fingers.size === 0) navigating = false;
+      return true;
+    }
     function pointerStart(event: PointerEvent) {
+      if (event.pointerType === "touch") {
+        if (!fingers.size && (event.isPrimary === false || pointerDown)) return;
+        fingers.set(event.pointerId, event);
+        if (fingers.size > 1 || navigating) {
+          renderer.domElement.setPointerCapture(event.pointerId);
+          if (!navigating) {
+            navigating = true;
+            resetGesture(); restoreVertex();
+            panning = false;
+            pointerId = null;
+            if (startedHere) drawStart = null;
+            startedHere = false;
+            refreshDraft();
+          }
+          return;
+        }
+      } else if (fingers.size) return;
       if (pointerDown || event.isPrimary === false || ![0, 1, 2].includes(event.button)) return;
       renderer.domElement.focus({ preventScroll: true });
       pointerId = event.pointerId;
@@ -825,6 +869,26 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     }
 
     function pointerMove(event: PointerEvent) {
+      if (fingers.has(event.pointerId)) {
+        const before = pinch();
+        fingers.set(event.pointerId, event);
+        const after = pinch();
+        if (before && after && !walking) {
+          const pivot = groundAt(before, massingY());
+          // Target height can be above the work plane. Scale the distance to
+          // that plane, not just the distance to the orbit centre.
+          const offset = (targetRef.current.y - massingY()) / Math.sin(elevation);
+          const scale = before.distance / after.distance;
+          radius = THREE.MathUtils.clamp(radius * scale + (pivot ? offset * (scale - 1) : 0), 2, 140);
+          updateCamera();
+          const next = groundAt(after, massingY());
+          if (pivot && next && pivot.distanceTo(next) < radius * 2) {
+            targetRef.current.add(pivot.sub(next));
+            updateCamera();
+          }
+        }
+      }
+      if (navigating) return;
       if (event.isPrimary === false || (pointerDown && event.pointerId !== pointerId)) return;
       if (!panning && (!pointerDown || gesture === "massing" || gesture === "draw")) {
         const last = massingPoints.at(-1);
@@ -847,6 +911,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) > (event.pointerType === "touch" ? 10 : 4)) pointerMoved = true;
       lastPointer = { x: event.clientX, y: event.clientY };
       if (!pointerMoved) return;
+      needsFrame = true;
       if (walking) {
         walkYaw -= dx * .004; walkPitch = Math.max(-1.4, Math.min(1.4, walkPitch - dy * .004));
         camera.rotation.set(walkPitch, walkYaw, 0, "YXZ"); return;
@@ -881,6 +946,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     }
 
     function restoreVertex() {
+      needsFrame = true;
       if (vertexIndex !== null && editEntity) {
         const p = massingControls(editEntity)[vertexIndex];
         handles.children[vertexIndex].position.set(p.x, editY + .02, p.y);
@@ -889,6 +955,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     }
 
     function pointerEnd(event: PointerEvent) {
+      if (finishTouch(event)) return;
       if (!pointerDown || event.pointerId !== pointerId) return;
       pointerDown = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
@@ -980,7 +1047,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         const point = groundAt(event, massingY());
         const hit = hitAt(event);
         const target = cut ? point : hit?.point ?? point;
-        if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id));
+        if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id), hit?.support);
         return;
       }
       if (pointerMoved || event.altKey || drawing) return;
@@ -993,6 +1060,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     }
 
     function pointerCancel(event: PointerEvent) {
+      if (finishTouch(event)) return;
       if (event.pointerId !== pointerId) return;
       resetGesture();
       restoreVertex();
@@ -1030,7 +1098,8 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
 
     let lastWalkTime = 0;
     const animate = (time = 0) => {
-      if (walking && lastWalkTime) {
+      if (walking && walkKeys.size && lastWalkTime) {
+        needsFrame = true;
         const step = Math.min(.05, (time - lastWalkTime) / 1000) * 3;
         const forward = Number(walkKeys.has("w") || walkKeys.has("arrowup")) - Number(walkKeys.has("s") || walkKeys.has("arrowdown"));
         const side = Number(walkKeys.has("d") || walkKeys.has("arrowright")) - Number(walkKeys.has("a") || walkKeys.has("arrowleft"));
@@ -1039,12 +1108,16 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         camera.position.y += (Number(walkKeys.has("e")) - Number(walkKeys.has("q"))) * step;
       }
       lastWalkTime = time;
-      renderer.render(scene, camera);
+      if (needsFrame) {
+        renderer.render(scene, camera);
+        needsFrame = false;
+      }
       frame = requestAnimationFrame(animate);
     };
     animate();
 
     const resize = () => {
+      needsFrame = true;
       camera.aspect = Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight);
       camera.fov = viewAngle(camera.aspect);
       camera.updateProjectionMatrix();
@@ -1111,7 +1184,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     : activeTool === "pan" ? "Ziehen zum Verschieben der Ansicht"
     : activeTool === "move" ? "Bauteil greifen und ziehen"
     : activeTool === "catalog-place" ? "Einfügepunkt wählen"
-    : selectedNames.length ? selectedNames.slice(0, 2).join(" · ") : "Bauteil ziehen · Frei ziehen zum Drehen";
+    : selectedNames.length ? selectedNames.slice(0, 2).join(" · ") : "Bauteil ziehen · Frei drehen · Zwei Finger: Zoom und Pan";
   const controls = <div className="massingDraftBar" aria-label="3D-Befehle">
     {contour && <button type="button" className="finishContour" disabled={draftCount < (openChain ? 2 : 3)} onClick={() => draftActions.current?.finish()}>{finishLabel}</button>}
     {contour && <button type="button" disabled={!draftCount} onClick={() => draftActions.current?.back()} aria-label="Letzten Punkt entfernen">↶ Punkt</button>}

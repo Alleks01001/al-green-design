@@ -51,6 +51,20 @@ async function exercise(browser, url, touch) {
     await use("Freien Grundriss zeichnen");
     await use("Draufsicht");
     await point(.36, .34);
+    if (touch) {
+      const session = await ctx.newCDPSession(page);
+      const box = await surface();
+      const finger = (id,u,v) => {const [x,y] = xy(box,u,v);return {id,x,y};};
+      const pair = (a,b) => [finger(1,a,.5),finger(2,b,.5)];
+      try {
+        for(const [type,touchPoints] of [["touchStart",pair(.38,.62)],["touchMove",pair(.32,.68)],["touchEnd",[]]]) {
+          await session.send("Input.dispatchTouchEvent",{type,touchPoints});
+        }
+      } finally { await session.detach(); }
+      assert.match(await toolbar.locator(".commandHint b").innerText(), /^1 Punkt\s*·/, "Pinch must not add or remove any points");
+      await use("Ansicht zurücksetzen");
+      await use("Draufsicht");
+    }
     await point(.64, .34);
     await point(.52, .43);
     await use("Letzten Punkt entfernen");

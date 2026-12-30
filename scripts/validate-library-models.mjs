@@ -75,6 +75,25 @@ for(const style of ["gable","shed"]){
   geo.dispose();group.children[0].material.dispose();
 }
 
+// A U-shaped roof must leave the courtyard open and follow the building's axes.
+const footprint = [[0,0],[12,0],[12,8],[9,8],[9,2],[3,2],[3,8],[0,8]].map(([x,y])=>({x,y}));
+const wing = createMassing(footprint,{height:3,elevation:0},"layer-building").entity;
+const {rotatePoint}=require("@/core/cad/geometry");
+for(const rotation of [0,37,90]) {
+  const group = new THREE.Group();
+  addMassingRoof(group,{...editFootprint(wing,{rotation}),metadata:{massingRoofStyle:"gable",massingRoofRise:2}},0);
+  const hitsAt = (x,y) => {
+    const p = rotatePoint({x,y},wing.position,rotation);
+    return new THREE.Raycaster(new THREE.Vector3(p.x,12,p.y),new THREE.Vector3(0,-1,0)).intersectObject(group,true);
+  };
+  assert.equal(hitsAt(5,6).length,0,"No roof over the courtyard");
+  for(const x of [1.4,10.6]) {
+    assert.ok(Math.abs(hitsAt(x,4)[0].point.y-5.12)<.0001,"Both wings have the same continuous ridge");
+    assert.ok(Math.abs(hitsAt(x,7)[0].point.y-3.62)<.0001,"Pitch survives rotation");
+  }
+  group.children[0].geometry.dispose(); group.children[0].material.dispose();
+}
+
 // Studio placement preserves position and BIM data without a separate library page.
 const pos={x:4,y:7};
 for(const [kind,id] of [
@@ -210,6 +229,10 @@ for(const definition of PLANT_CATALOG){
   for(const g of groups){
     assert.deepEqual(g.position.toArray(),[2,.5,3]);
     assert.ok(g.children.length<=11,"Plant draw-call budget");
+    if (definition.category!=="grass") {
+      const leaves = g.getObjectByName("plant:leaf-sprays");
+      assert.ok(leaves?.count >= 176 && leaves.instanceMatrix.array.every(Number.isFinite));
+    }
     const b=new THREE.Box3().setFromObject(g);
     assert.ok(!b.isEmpty()&&[...b.min.toArray(),...b.max.toArray()].every(Number.isFinite));
   }

@@ -152,21 +152,43 @@ try {
     assert.equal(placed[0].length, 4, "3D polygon closes from real pointer projections");
     const previousContexts = contexts;
     const tap = (x,z) => act(() => { pointer("pointerdown",x,z,0,"touch"); pointer("pointerup",x,z,0,"touch"); });
-    tap(-2,-2); tap(2,-2); tap(1,-1);
+    const twoFingers = (end = "pointerup") => act(() => {
+      const touch = (type,id,x,y) => handlers.get(type)({pointerId:id, isPrimary:id===1, pointerType:"touch", button:0, clientX:x, clientY:y});
+      touch("pointerdown",1,340,300); touch("pointerdown",2,460,300);
+      touch("pointermove",1,305,314); touch("pointermove",2,535,314);
+      touch(end,2,535,314); touch("pointermove",1,300,315); touch("pointerup",1,300,315);
+    });
+    tap(-2,-2); tap(2,-2);
+    const pivot = () => {
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(0,0),activeCamera);
+      return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3());
+    };
+    const center = pivot(), distance = activeCamera.position.distanceTo(center);
+    twoFingers();
+    const projectedCenter = center.project(activeCamera);
+    assert.ok(Math.abs(projectedCenter.x - .05)<.001 && Math.abs(projectedCenter.y + 14/300)<.001,"Pinch pans around the fingers on the drawing plane");
+    assert.ok(activeCamera.position.distanceTo(pivot()) < distance*.6,"Pinch zooms in");
+    tap(1,-1);
     act(() => tree.root.findByProps({"aria-label":"Letzten Punkt entfernen"}).props.onClick());
     store.snapEnabled = true;
     act(() => tree.update(view()));
     tap(2,2); tap(-2,2); tap(-2,-2);
     assert.equal(placed.at(-1).length,4,"Closing via the first point after changing snap must preserve the draft");
     assert.equal(placed.length,2);
+    const resetCamera = () => act(() => tree.root.findAllByType("button").find(b => b.children[0] === "Ansicht zurücksetzen").props.onClick());
+    resetCamera();
     for (const tool of ["massing-wall","massing-beam","massing-ellipse"]) {
       store.activeTool = tool;
       act(() => tree.update(view()));
       const n = placed.length;
+      if(tool==="massing-wall") { twoFingers("pointercancel"); resetCamera(); }
       tap(-2,-2);
+      if(tool==="massing-wall") twoFingers();
       assert.equal(placed.length,n);
       tap(2,2);
       assert.equal(placed.length,n+1,tool + " accepts two taps");
+      resetCamera();
     }
     store.activeTool = "wall-chain";
     let chain;
@@ -254,6 +276,19 @@ try {
       const before=saved.entities;
       act(()=>current.importProjectFile(current.exportProjectFile()));
       assert.deepEqual(saved.entities,before,"Save and reopen keeps all geometry and rendering fields");
+      const levels = storeys(saved.entities,saved.layers);
+      assert.equal(levels.length,2,style + " has two editable storeys");
+      const upper = storeyEntities(saved.entities,saved.layers,levels[1]);
+      const desk = upper.find(e=>e.objectDefinitionId==="obj-interior-desk");
+      assert.ok(Math.abs(desk.elevationOffset - levels[1].floor)<1e-6);
+      if (style!=="wave") {
+        const door = upper.find(e=>e.objectDefinitionId==="obj-door-interior");
+        const host = upper.find(e=>e.id===door.metadata.hostWallId);
+        assert.equal(host.kind,"wall");
+        assert.equal(door.elevationOffset,host.elevationOffset);
+        assert.ok(Math.abs(host.elevationOffset + host.height - levels[1].ceiling)<1e-6);
+        assert.equal(saved.bim.find(b=>b.entityId===door.id).custom.hostWallId,host.id);
+      }
     }
     act(() => current.addEntityWithBim(mass.entity,mass.bim));
     act(() => current.updateEntity(mass.entity.id,{height:6}));
