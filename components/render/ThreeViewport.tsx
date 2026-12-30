@@ -444,7 +444,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
       const mesh = new THREE.Mesh(geometry, material);
       if (entity.shape === "ellipse") mesh.scale.z = entity.depth / Math.max(entity.width, .01);
       mesh.position.set(entity.position.x, baseY + height / 2, entity.position.y);
-      mesh.rotation.y = THREE.MathUtils.degToRad(entity.rotation);
+      mesh.rotation.y = THREE.MathUtils.degToRad(entity.metadata?.objectType === "facade-panel" ? -entity.rotation : entity.rotation);
       mesh.castShadow = entity.kind === "building" || height > 0.5;
       mesh.receiveShadow = true;
       entityGroup.add(mesh);
@@ -501,11 +501,11 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
         let current: THREE.Object3D | null = hit.object;
         if (current.userData.pickable === false) continue;
         while (current && current !== group) {
-          if (typeof current.userData.entityId === "string") return current.userData.entityId as string;
+          if (typeof current.userData.entityId === "string") return { id: current.userData.entityId as string, point: hit.point };
           current = current.parent;
         }
       }
-      return "";
+      return null;
     }
     function groundAt(event: PointerEvent, y = 0) {
       return rayAt(event).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
@@ -530,8 +530,8 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
       lastPointer = { x: event.clientX, y: event.clientY };
       gesture = "orbit";
       if (activeTool === "move") {
-        const hit = hitAt(event);
-        const entity = entities.find(e => e.id === hit);
+        const hit = hitAt(event)?.id ?? "";
+      const entity = entities.find(e => e.id === hit);
         const locked = !entity || entity.locked || layerMap.get(entity.layerId)?.locked;
         if (!locked && entity) {
           moveIds = selectedIds.includes(hit) ? [...selectedIds] : [hit];
@@ -543,8 +543,23 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
           }
         } else gesture = "click";
       } else if (activeTool === "catalog-place") gesture = "click";
-      else if (activeTool === "select") gesture = "orbit";
-      else if (["line", "wall", "rectangle", "circle", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(activeTool)) gesture = "draw";
+      else if (activeTool === "select") {
+        const hit = hitAt(event)?.id;
+        const entity = entities.find(e => e.id === hit);
+        if (entity && !entity.locked && !layerMap.get(entity.layerId)?.locked && !event.shiftKey) {
+          moveIds = selectedIds.includes(entity.id) ? [...selectedIds] : [entity.id];
+          moveIds = moveIds.filter(id => { const e = entities.find(x => x.id === id); return e && !e.locked && !layerMap.get(e.layerId)?.locked; });
+          dragStart = groundAt(event, elevationAt(terrain, entity.position.x, entity.position.y));
+          if (dragStart) {
+            gesture = "move";
+            movingGroups = group.children.filter(o => moveIds.includes(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
+          }
+        } else gesture = "orbit";
+      }
+      else if (["line", "wall", "rectangle", "circle", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(activeTool)) {
+        gesture = "draw";
+        if (!drawStart) drawStart = groundAt(event);
+      }
       else if (activeTool !== "pan") gesture = "click";
       renderer.domElement.setPointerCapture(event.pointerId);
     }
@@ -593,6 +608,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
         const point = groundAt(event, drawStart?.y ?? 0);
         if (!point) return;
         if (!drawStart) { drawStart = point.clone(); return; }
+        if (!pointerMoved && Math.hypot(point.x - drawStart.x, point.z - drawStart.z) < .02) return;
         const start = { x: drawStart.x, y: drawStart.z }, end = { x: point.x, y: point.z };
         if (Math.hypot(end.x - start.x, end.y - start.y) < .02) return;
         drawStart = null; preview.visible = false;
@@ -620,8 +636,9 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
       }
       if (activeTool === "catalog-place" && !pointerMoved) {
         const point = groundAt(event);
-        const id = hitAt(event);
-        if (point) interaction.current.onCatalogPlace?.({ x: point.x, y: point.z }, entities.find(e => e.id === id));
+        const hit = hitAt(event);
+        const target = hit?.point ?? point;
+        if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id));
         return;
       }
       if (pointerMoved) return;
@@ -659,6 +676,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
 
     function pointerCancel(event: PointerEvent) {
       resetGesture();
+      drawStart = null; preview.visible = false;
       pointerDown = false;
       pointerMoved = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
@@ -744,7 +762,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
 
   return (
     <section className="viewportCard threeCard">
-      <div className="viewportTitle"><strong>3D ENGINE · INTERAKTIV</strong><span>Auswahl: Orbit · Verschieben: Objekt ziehen · Zeichnen: zwei Klicks · Rad: Zoom</span></div>
+      <div className="viewportTitle"><strong>3D · KONSTRUKTION</strong><span>Objekt ziehen · Freie Fläche ziehen: drehen · Zeichnen: ziehen oder zwei Klicks · Rad: Zoom</span></div>
       <div className="renderBadge">{renderSettings.preset} · {renderSettings.quality} · ACES · PBR</div>
       <div className={`threeSelectionHud${selectedNames.length ? " active" : ""}`}>
         {selectedNames.length ? <><strong>{selectedNames.length} gewählt</strong><span>{selectedNames.slice(0, 2).join(" · ")}{selectedNames.length > 2 ? " …" : ""}</span></> : <span>Objekt im 3D-Modell anklicken</span>}

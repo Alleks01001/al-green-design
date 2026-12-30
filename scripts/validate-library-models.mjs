@@ -24,6 +24,8 @@ const {addDetailedObject}=require("@/components/render/detailedObjects");
 const {addDetailedBuilding}=require("@/components/render/detailedBuildings");
 const {addDetailedPlant}=require("@/components/render/detailedPlants");
 const {uniformBeamForces,isStructuralCandidate}=require("@/core/platform/preliminaryStatics");
+const {rectangularBendingCheck}=require("@/core/platform/preliminaryStatics");
+const {placeFacadePanel,syncFacadePanels}=require("@/core/cad/facadePanels");
 
 // Studio placement preserves position and BIM data without a separate library page.
 const pos={x:4,y:7};
@@ -41,6 +43,16 @@ for(const [kind,id] of [
 const opening=OBJECT_CATALOG.find(d=>d.hostRequired);
 const wall={id:"wall-test",kind:"wall",shape:"polyline",points:[{x:0,y:0},{x:8,y:0},{x:8,y:4}],height:3,width:.2,depth:8,strokeWidth:.2,layerId:"layer-building"};
 assert.equal(wallLocation(wall,{x:8,y:2}).index,1);
+const facade=placeFacadePanel(wall,{x:8,y:2},{width:1,height:2,thickness:.1,sill:0,materialId:"mat-concrete"});
+assert.ok(facade);
+assert.equal(facade.metadata.facadeSegment,1);
+assert.equal(placeFacadePanel(wall,{x:8,y:2},{width:1,height:4,thickness:.1,sill:0,materialId:"mat-concrete"}),null);
+const movedWall={...wall,points:wall.points.map(p=>({x:p.x+2,y:p.y+3}))};
+const movedPanel=syncFacadePanels([movedWall,facade])[1];
+assert.ok(Math.abs(movedPanel.position.x-facade.position.x-2)<1e-8);
+assert.ok(Math.abs(movedPanel.position.y-facade.position.y-3)<1e-8);
+assert.equal(rectangularBendingCheck(10,100,200,20).stressMPa,15);
+assert.equal(rectangularBendingCheck(10,0,200,20),null);
 assert.ok("error" in createCatalogPlacement({kind:"object",id:opening.id,name:opening.name},pos));
 const hosted=createCatalogPlacement({kind:"object",id:opening.id,name:opening.name},{x:8,y:2},wall);
 assert.ok(!("error" in hosted));
@@ -185,7 +197,7 @@ const buttons=()=>tree.root.findAllByType("button").filter(button=>typeof button
 assert.equal(buttons().length,3,"Only structural candidates appear");
 assert.equal(buttons().filter(button=>button.props["aria-pressed"]).length,1);
 const fields=()=>tree.root.findAllByType("input").filter(input=>input.props.type==="number");
-assert.equal(fields().length,2,"CAD beam selection is carried over");
+assert.equal(fields().length,5,"Beam inputs and bending check are available");
 act(()=>fields()[0].props.onChange({target:{value:"4"}}));
 act(()=>fields()[1].props.onChange({target:{value:"5"}}));
 assert.ok(tree.root.findAllByType("strong").some(node=>node.children.join("")==="10 kNm"));

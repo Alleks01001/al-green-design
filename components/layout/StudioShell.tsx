@@ -16,10 +16,13 @@ import { GardenDesignerPanel } from "@/components/ai/GardenDesignerPanel";
 import { StudioCatalog } from "@/components/library/StudioCatalog";
 import { createCatalogPlacement, createLinearCatalogPlacement, type CatalogSelection, type LinearCatalogSelection } from "@/core/cad/catalogPlacement";
 import { LinePurposeSelect } from "@/components/cad/LinePurposeSelect";
+import { FacadeTools } from "@/components/architecture/FacadeTools";
+import { placeFacadePanel, type FacadePanelSettings } from "@/core/cad/facadePanels";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { BimInspector } from "@/components/bim/BimInspector";
 import { StructuralWorkspace } from "@/components/bim/StructuralWorkspace";
 import { TerrainPanel } from "@/components/terrain/TerrainPanel";
+import { LandscapeTools } from "@/components/terrain/LandscapeTools";
 import { PlantIntelligencePanel } from "@/components/plants/PlantIntelligencePanel";
 import { FoundationPanel } from "@/components/system/FoundationPanel";
 import { MediaImportPanel } from "@/components/import/MediaImportPanel";
@@ -96,6 +99,7 @@ export function StudioShell() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [placement, setPlacement] = useState<CatalogSelection | null>(null);
   const [linePreset, setLinePreset] = useState<LinearCatalogSelection | null>(null);
+  const [facade, setFacade] = useState<{ settings: FacadePanelSettings; side: 1 | -1 } | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("Neues Gartenprojekt");
   const [newProjectWidth, setNewProjectWidth] = useState(20);
@@ -111,22 +115,24 @@ export function StudioShell() {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setWorkspace(null);
-      if (activeTool === "catalog-place") { setPlacement(null); setTool("select"); }
+      if (activeTool === "catalog-place") { setPlacement(null); setFacade(null); setTool("select"); }
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
   }, [activeTool, setTool]);
 
   function chooseTool(tool: CadTool) {
+    setFacade(null);
     setPlacement(null);
     if (tool !== "line") setLinePreset(null);
     setTool(tool);
     if (viewMode !== "2d" && viewMode !== "split" &&
-      !(viewMode === "3d" && ["select", "move", "pan", "line", "rectangle", "circle", "wall"].includes(tool))) setViewMode("2d");
+      !(viewMode === "3d" && ["select", "move", "pan", "line", "rectangle", "circle", "wall", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(tool))) setViewMode("2d");
     setWorkspace(null);
   }
 
   function chooseCatalog(item: CatalogSelection) {
+    setFacade(null);
     setLinePreset(null);
     setPlacement(item);
     setTool("catalog-place");
@@ -152,6 +158,15 @@ export function StudioShell() {
   }
 
   function placeCatalog(point: Vec2, clicked?: CadEntity) {
+    if (facade) {
+      if (!clicked || store.layers.find(l => l.id === clicked.layerId)?.locked) {
+        setActionMessage("Eine nicht gesperrte Wand anklicken."); return;
+      }
+      const panel = placeFacadePanel(clicked, point, facade.settings, facade.side);
+      if (!panel) { setActionMessage("Wand, Modulmaße oder Unterkante prüfen. Das Modul muss auf die Wand passen."); return; }
+      store.addEntity(panel, "Fassadenelement angebaut");
+      setActionMessage("Fassadenelement angebaut · nächste Wandposition anklicken."); return;
+    }
     if (!placement || !store.isHydrated) return;
     if (placement.kind === "material") {
       if (!clicked) { setActionMessage("Material: Objekt im Plan anklicken."); return; }
@@ -327,13 +342,21 @@ export function StudioShell() {
         <div className="ribbonPanel" hidden={!workspace}>
           <div className="ribbonPanelHeading"><strong>{workspaces.find(([id]) => id === workspace)?.[1]}</strong>
             <button type="button" aria-label="Werkzeugbereich schließen" onClick={() => setWorkspace(null)}>× Schließen</button></div>
-          <div hidden={workspace !== "architecture"}><ArchitectureStudio onUseCanvas={() => setWorkspace(null)} /></div>
+          <div hidden={workspace !== "architecture"}>
+            <FacadeTools active={Boolean(facade)} onCancel={() => chooseTool("select")} onStart={(settings, side) => {
+              setFacade({ settings, side }); setPlacement(null); setLinePreset(null); setTool("catalog-place");
+              setViewMode("3d"); setWorkspace(null); setActionMessage("Fassadenmodus: Wand in 3D anklicken.");
+            }} />
+            <ArchitectureStudio onUseCanvas={() => setWorkspace(null)} />
+          </div>
           <div hidden={workspace !== "catalog"}><StudioCatalog onChoose={chooseCatalog} /></div>
           <div hidden={workspace !== "cad"}>
             <div className="ribbonToolList">{tools.map(tool => <button key={tool.id} type="button" onClick={() => chooseTool(tool.id)}>{tool.icon} {tool.label}</button>)}</div>
             <ProfessionalCadPanel /><LayerDimensionPanel /><AdvancedModifyPanel /><DetailToolsPanel />
           </div>
-          <div hidden={workspace !== "landscape"}><TerrainPanel /><PlantIntelligencePanel /></div>
+          <div hidden={workspace !== "landscape"}>
+            <LandscapeTools onDraw={chooseTool} onPlant={chooseCatalog} /><TerrainPanel /><PlantIntelligencePanel />
+          </div>
           <div hidden={workspace !== "visual"}><RenderSettingsPanel /><GardenDesignerPanel /><GardenAI /></div>
           <div hidden={workspace !== "project"}>
             <div className="ribbonToolList">

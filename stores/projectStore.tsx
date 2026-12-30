@@ -12,6 +12,7 @@ import {
 import { distance, entitiesBounds, entityCenter, makeId, transformEntityAround, translateEntity } from "@/core/cad/geometry";
 import { mirrorEntity, offsetEntity, polarTransformEntity, trimOrExtendLine, type LineEditMode, type MirrorAxis } from "@/core/cad/modify";
 import { isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
+import { syncFacadePanels } from "@/core/cad/facadePanels";
 import { applyTerrainPreset, createTerrainGrid } from "@/engines/terrain/terrainEngine";
 import {
   INITIAL_PROJECT_PERSISTENCE,
@@ -342,7 +343,7 @@ function refreshDynamicConnections(entities: CadEntity[]) {
       depth: distance(start, end)
     };
   });
-  return syncHostedOpenings(connected);
+  return syncFacadePanels(syncHostedOpenings(connected));
 }
 
 function cloneProject(project: ProjectState): ProjectState {
