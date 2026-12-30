@@ -9,6 +9,8 @@ import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { addDetailedObject } from "./detailedObjects";
 import { addDetailedPlant } from "./detailedPlants";
 import type { CadEntity, Vec2 } from "@/types/domain";
+import type { LinearCatalogSelection } from "@/core/cad/catalogPlacement";
+import { makeId } from "@/core/cad/geometry";
 
 function materialDefinition(entity: CadEntity) {
   return MATERIAL_CATALOG.find(item => item.id === entity.materialId);
@@ -278,11 +280,18 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
   return true;
 }
 
-export function ThreeViewport() {
+export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
+  linePreset?: LinearCatalogSelection | null;
+  onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
+  onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
+} = {}) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const cameraStateRef = useRef({ azimuth: Math.atan2(16, 17), elevation: .63, radius: 26 });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
-  const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode } = useProjectStore();
+  const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode,
+    activeTool, activeLayerId, moveEntities, addEntity } = useProjectStore();
+  const interaction = useRef({ linePreset, onLinearPlace, onCatalogPlace });
+  interaction.current = { linePreset, onLinearPlace, onCatalogPlace };
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
 
   useEffect(() => {
@@ -372,7 +381,7 @@ export function ThreeViewport() {
     }
 
     for (const entity of entities.filter(item => item.visible && layerMap.get(item.layerId)?.visible !== false)) {
-      if (entity.kind === "annotation") continue;
+      if (entity.kind === "annotation" && entity.shape !== "line" && entity.shape !== "polyline") continue;
       const selected = selectedIds.includes(entity.id);
       const layerElevation = layerMap.get(entity.layerId)?.elevation ?? 0;
       const terrainY = elevationAt(terrain, entity.position.x, entity.position.y);
@@ -387,6 +396,12 @@ export function ThreeViewport() {
         outline.userData.pickable = false;
         group.add(outline);
       };
+
+      if (entity.kind === "annotation" && entity.points.length >= 2) {
+        const geometry = new THREE.BufferGeometry().setFromPoints(entity.points.map(p => new THREE.Vector3(p.x, baseY + .04, p.y)));
+        entityGroup.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: selected ? "#ffb84d" : "#7b1c31" })));
+        finishEntity(); continue;
+      }
 
       if (entity.kind === "plant") {
         addDetailedPlant(entityGroup, entity, baseY, plantingSettings.growthYears, selected, renderSettings.quality);
@@ -463,6 +478,42 @@ export function ThreeViewport() {
     let azimuth = initialCamera.azimuth;
     let elevation = initialCamera.elevation;
     let radius = initialCamera.radius;
+    let gesture: "orbit" | "move" | "draw" | "click" = "orbit";
+    let dragStart: THREE.Vector3 | null = null;
+    let drawStart: THREE.Vector3 | null = null;
+    let moveIds: string[] = [];
+    let movingGroups: { object: THREE.Object3D; origin: THREE.Vector3 }[] = [];
+    const preview = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#ffb84d", depthTest: false }));
+    preview.visible = false;
+    scene.add(preview);
+
+    function rayAt(event: PointerEvent) {
+      const bounds = renderer.domElement.getBoundingClientRect();
+      const pointer = new THREE.Vector2((event.clientX - bounds.left) / Math.max(1, bounds.width) * 2 - 1,
+        -(event.clientY - bounds.top) / Math.max(1, bounds.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(pointer, camera);
+      return ray;
+    }
+    function hitAt(event: PointerEvent) {
+      const hits = rayAt(event).intersectObjects(group.children, true);
+      for (const hit of hits) {
+        let current: THREE.Object3D | null = hit.object;
+        if (current.userData.pickable === false) continue;
+        while (current && current !== group) {
+          if (typeof current.userData.entityId === "string") return current.userData.entityId as string;
+          current = current.parent;
+        }
+      }
+      return "";
+    }
+    function groundAt(event: PointerEvent, y = 0) {
+      return rayAt(event).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+    }
+    function resetGesture() {
+      for (const item of movingGroups) item.object.position.copy(item.origin);
+      movingGroups = []; moveIds = []; dragStart = null; pointerDown = false;
+    }
 
     function updateCamera() {
       const horizontal = Math.cos(elevation) * radius;
@@ -477,6 +528,24 @@ export function ThreeViewport() {
       pointerMoved = false;
       pointerOrigin = { x: event.clientX, y: event.clientY };
       lastPointer = { x: event.clientX, y: event.clientY };
+      gesture = "orbit";
+      if (activeTool === "move") {
+        const hit = hitAt(event);
+        const entity = entities.find(e => e.id === hit);
+        const locked = !entity || entity.locked || layerMap.get(entity.layerId)?.locked;
+        if (!locked && entity) {
+          moveIds = selectedIds.includes(hit) ? [...selectedIds] : [hit];
+          moveIds = moveIds.filter(id => { const e = entities.find(x => x.id === id); return e && !e.locked && !layerMap.get(e.layerId)?.locked; });
+          dragStart = groundAt(event, elevationAt(terrain, entity.position.x, entity.position.y));
+          if (dragStart) {
+            gesture = "move";
+            movingGroups = group.children.filter(o => moveIds.includes(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
+          }
+        } else gesture = "click";
+      } else if (activeTool === "catalog-place") gesture = "click";
+      else if (activeTool === "select") gesture = "orbit";
+      else if (["line", "wall", "rectangle", "circle", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"].includes(activeTool)) gesture = "draw";
+      else if (activeTool !== "pan") gesture = "click";
       renderer.domElement.setPointerCapture(event.pointerId);
     }
 
@@ -487,6 +556,21 @@ export function ThreeViewport() {
       if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) > 4) pointerMoved = true;
       lastPointer = { x: event.clientX, y: event.clientY };
       if (!pointerMoved) return;
+      if (gesture === "move" && dragStart) {
+        const point = groundAt(event, dragStart.y);
+        if (point) for (const item of movingGroups) item.object.position.copy(item.origin).add(new THREE.Vector3(point.x - dragStart.x, 0, point.z - dragStart.z));
+        return;
+      }
+      if (gesture === "draw" && drawStart) {
+        const point = groundAt(event, drawStart.y);
+        if (point) {
+          preview.geometry.dispose();
+          preview.geometry = new THREE.BufferGeometry().setFromPoints([drawStart, point]);
+          preview.visible = true;
+        }
+        return;
+      }
+      if (gesture !== "orbit") return;
       azimuth -= dx * 0.006;
       elevation = Math.max(0.18, Math.min(1.35, elevation + dy * 0.005));
       updateCamera();
@@ -496,6 +580,50 @@ export function ThreeViewport() {
       if (!pointerDown) return;
       pointerDown = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
+      if (gesture === "move" && dragStart) {
+        const end = groundAt(event, dragStart.y);
+        const ids = [...moveIds];
+        const delta = end ? { x: end.x - dragStart.x, y: end.z - dragStart.z } : null;
+        resetGesture();
+        if (pointerMoved && delta) { setSelectedIds(ids); moveEntities(ids, delta, "In 3D verschoben"); }
+        else setSelectedIds(ids);
+        return;
+      }
+      if (gesture === "draw") {
+        const point = groundAt(event, drawStart?.y ?? 0);
+        if (!point) return;
+        if (!drawStart) { drawStart = point.clone(); return; }
+        const start = { x: drawStart.x, y: drawStart.z }, end = { x: point.x, y: point.z };
+        if (Math.hypot(end.x - start.x, end.y - start.y) < .02) return;
+        drawStart = null; preview.visible = false;
+        if (activeTool === "line" && interaction.current.linePreset && interaction.current.onLinearPlace) {
+          interaction.current.onLinearPlace(interaction.current.linePreset, start, end);
+        } else {
+          const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
+          const linear = ["line", "wall", "path", "fence", "hedge", "dimension"].includes(activeTool);
+          const kind = activeTool === "wall" || activeTool === "fence" || activeTool === "hedge" ? "wall"
+            : activeTool === "path" ? "path" : activeTool === "water" || activeTool === "pool" ? "water"
+            : activeTool === "line" || activeTool === "dimension" ? "annotation" : "surface";
+          const width = Math.max(.02, Math.abs(dx)), depth = Math.max(.02, Math.abs(dy));
+          addEntity({ id: makeId(activeTool), kind, shape: linear ? "line" : activeTool === "circle" ? "circle" : "rectangle",
+            name: activeTool === "wall" ? "Wand" : activeTool === "line" ? "CAD-Linie" : activeTool,
+            points: linear ? [start, end] : [], position: linear || activeTool !== "circle" ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } : start,
+            width: linear ? activeTool === "wall" ? .25 : .05 : activeTool === "circle" ? length * 2 : width,
+            depth: linear ? length : activeTool === "circle" ? length * 2 : depth,
+            radius: activeTool === "circle" ? length : undefined, height: activeTool === "wall" ? 3 : .08,
+            rotation: 0, layerId: activeTool === "wall" && layerMap.get("layer-building")?.visible && !layerMap.get("layer-building")?.locked ? "layer-building" : activeLayerId,
+            materialId: activeTool === "wall" ? "mat-concrete" : undefined, visible: true, locked: false,
+            metadata: activeTool === "wall" ? { objectType: "wall" } : activeTool === "dimension" ? { dimension: true, measuredLength: length } : {}
+          }, "In 3D gezeichnet");
+        }
+        return;
+      }
+      if (activeTool === "catalog-place" && !pointerMoved) {
+        const point = groundAt(event);
+        const id = hitAt(event);
+        if (point) interaction.current.onCatalogPlace?.({ x: point.x, y: point.z }, entities.find(e => e.id === id));
+        return;
+      }
       if (pointerMoved) return;
       const bounds = renderer.domElement.getBoundingClientRect();
       const pointer = new THREE.Vector2(
@@ -530,6 +658,7 @@ export function ThreeViewport() {
     }
 
     function pointerCancel(event: PointerEvent) {
+      resetGesture();
       pointerDown = false;
       pointerMoved = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
@@ -595,9 +724,11 @@ export function ThreeViewport() {
         }
       });
       renderer.dispose();
+      preview.geometry.dispose();
+      preview.material.dispose();
       mount.replaceChildren();
     };
-  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, webglUnavailable]);
+  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, moveEntities, addEntity]);
 
   if (webglUnavailable) {
     return (
@@ -613,7 +744,7 @@ export function ThreeViewport() {
 
   return (
     <section className="viewportCard threeCard">
-      <div className="viewportTitle"><strong>3D ENGINE · INTERAKTIV</strong><span>Klick: Auswahl · Umschalt: mehrere · Ziehen: Orbit · Mausrad: Zoom</span></div>
+      <div className="viewportTitle"><strong>3D ENGINE · INTERAKTIV</strong><span>Auswahl: Orbit · Verschieben: Objekt ziehen · Zeichnen: zwei Klicks · Rad: Zoom</span></div>
       <div className="renderBadge">{renderSettings.preset} · {renderSettings.quality} · ACES · PBR</div>
       <div className={`threeSelectionHud${selectedNames.length ? " active" : ""}`}>
         {selectedNames.length ? <><strong>{selectedNames.length} gewählt</strong><span>{selectedNames.slice(0, 2).join(" · ")}{selectedNames.length > 2 ? " …" : ""}</span></> : <span>Objekt im 3D-Modell anklicken</span>}

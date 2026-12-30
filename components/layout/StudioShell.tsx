@@ -56,7 +56,7 @@ const workspaces = [
   ["landscape", "Landschaft"], ["visual", "3D & KI"], ["properties", "Eigenschaften"], ["project", "Projekt"]
 ] as const;
 type Workspace = typeof workspaces[number][0];
-const quickTools: CadTool[] = ["select", "pan", "line", "rectangle", "wall"];
+const quickTools: CadTool[] = ["select", "move", "pan", "line", "rectangle", "wall"];
 
 export function StudioShell() {
   const store = useProjectStore();
@@ -121,7 +121,8 @@ export function StudioShell() {
     setPlacement(null);
     if (tool !== "line") setLinePreset(null);
     setTool(tool);
-    if (viewMode !== "2d" && viewMode !== "split") setViewMode("2d");
+    if (viewMode !== "2d" && viewMode !== "split" &&
+      !(viewMode === "3d" && ["select", "move", "pan", "line", "rectangle", "circle", "wall"].includes(tool))) setViewMode("2d");
     setWorkspace(null);
   }
 
@@ -129,7 +130,7 @@ export function StudioShell() {
     setLinePreset(null);
     setPlacement(item);
     setTool("catalog-place");
-    if (viewMode !== "2d" && viewMode !== "split") setViewMode("2d");
+    if (viewMode !== "2d" && viewMode !== "split" && viewMode !== "3d") setViewMode("2d");
     setWorkspace(null);
     setActionMessage(null);
   }
@@ -319,7 +320,7 @@ export function StudioShell() {
           </div>
         </div>
         {(placement || actionMessage) && <div className="ribbonStatus" role="status" aria-live="polite">
-          {placement && <><strong>{placement.name}</strong> · {placement.kind === "material" ? "Objekt anklicken" : "Im 2D-Plan klicken · mehrfach platzieren"}
+          {placement && <><strong>{placement.name}</strong> · {placement.kind === "material" ? "Objekt anklicken" : "In die Ansicht klicken · mehrfach platzieren"}
             <button type="button" onClick={() => chooseTool("select")}>Beenden</button></>}
           {actionMessage && <><span>{actionMessage}</span><button type="button" aria-label="Meldung schließen" onClick={() => setActionMessage(null)}>×</button></>}
         </div>}
@@ -352,7 +353,8 @@ export function StudioShell() {
       <section className="studioGrid">
         <div className={`workspace view-${viewMode}`}>
           {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} onCatalogPlace={placeCatalog} linePreset={linePreset} onLinearPlace={placeLinear} />}
-          {(viewMode === "3d" || viewMode === "split") && <ThreeViewport key={`three-${projectId}`} />}
+          {(viewMode === "3d" || viewMode === "split") && <ThreeViewport key={`three-${projectId}`}
+            linePreset={linePreset} onLinearPlace={placeLinear} onCatalogPlace={placeCatalog} />}
           {viewMode === "front" && <ElevationViewport direction="front" />}
           {viewMode === "side" && <ElevationViewport direction="side" />}
         </div>
