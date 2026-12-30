@@ -26,6 +26,41 @@ const {addDetailedPlant}=require("@/components/render/detailedPlants");
 const {uniformBeamForces,isStructuralCandidate}=require("@/core/platform/preliminaryStatics");
 const {rectangularBendingCheck}=require("@/core/platform/preliminaryStatics");
 const {placeFacadePanel,syncFacadePanels}=require("@/core/cad/facadePanels");
+const {createMassing,ellipseFootprint,curvedFootprint,footprintArea,massingControls,withMassingControls,snapMassingPoint}=require("@/core/cad/massing");
+const {translateEntity}=require("@/core/cad/geometry");
+const {addMassingFacade}=require("@/components/render/massingFacade");
+const {addMassingRoof}=require("@/components/render/massingRoof");
+
+const corners=[{x:0,y:0},{x:8,y:0},{x:8,y:6},{x:0,y:6}];
+const mass=createMassing(corners,{height:3,elevation:4},"layer-building");
+assert.ok(!("error" in mass));
+assert.equal(mass.bim.quantity,144);
+assert.equal(mass.entity.elevationOffset,4);
+assert.ok("error" in createMassing([{x:0,y:0},{x:2,y:2},{x:0,y:2},{x:2,y:0}],{height:3,elevation:0},"layer-building"));
+assert.ok("error" in createMassing(corners,{height:NaN,elevation:0},"layer-building"));
+assert.ok(Math.abs(footprintArea(ellipseFootprint({x:0,y:0},{x:8,y:6}))-Math.PI*12)<.1);
+const curve=curvedFootprint(corners);
+assert.equal(curve.length,32);
+const curved=createMassing(curve,{height:3,elevation:0},"layer-building");
+assert.ok(!("error" in curved));
+const controlled=withMassingControls(curved.entity,corners);
+assert.deepEqual(massingControls(controlled),corners);
+assert.deepEqual(massingControls(translateEntity(controlled,{x:2,y:3})),corners.map(p=>({x:p.x+2,y:p.y+3})));
+assert.deepEqual(snapMassingPoint({x:1.04,y:2.06},[],true,false),{x:1,y:2.1});
+assert.deepEqual(snapMassingPoint({x:4,y:1},[],false,true,{x:0,y:0}),{x:4,y:0});
+for(const style of ["solid","ribbon","glazed","windows","classic","door"]){
+  const group=new THREE.Group();
+  addMassingFacade(group,{...mass.entity,metadata:{...mass.entity.metadata,massingFacade:style,massingFaceStyles:JSON.stringify({0:style})}},4);
+  assert.ok(group.children.length>0,style);
+  group.traverse(o=>{if(o.isMesh){assert.ok(o.count>0);o.dispose?.();o.geometry.dispose();o.material.dispose();}});
+}
+for(const style of ["gable","shed"]){
+  const group=new THREE.Group();
+  assert.ok(addMassingRoof(group,{...mass.entity,metadata:{...mass.entity.metadata,massingRoofStyle:style}},4));
+  const geo=group.children[0].geometry;
+  assert.ok([...geo.attributes.position.array,...geo.attributes.normal.array].every(Number.isFinite));
+  geo.dispose();group.children[0].material.dispose();
+}
 
 // Studio placement preserves position and BIM data without a separate library page.
 const pos={x:4,y:7};

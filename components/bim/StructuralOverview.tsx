@@ -13,7 +13,7 @@ export function StructuralOverview({ entity, emptyMessage = "Gebäude, Wand oder
   const [sectionDepth,setSectionDepth]=useState("");
   const [strength,setStrength]=useState("");
   const candidate=entity && isStructuralCandidate(entity);
-  const beam=entity && ["beam","steel-beam"].includes(String(entity.metadata?.objectType));
+  const beam=entity && (["beam","steel-beam"].includes(String(entity.metadata?.objectType)) || entity.metadata?.structuralType === "beam");
   const material=MATERIAL_CATALOG.find(item=>item.id===entity?.materialId);
   const length=entity && (entity.shape==="line" || entity.shape==="polyline") ? polylineLength(entity.points) : entity?.width;
   const result=beam && span.trim()!=="" && load.trim()!=="" && Number(span)<=(length ?? 0) ? uniformBeamForces(Number(span),Number(load)) : null;

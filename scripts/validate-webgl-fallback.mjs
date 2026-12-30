@@ -38,7 +38,7 @@ const store = {
   entities: [], layers: [], selectedIds: [],
   setSelectedIds() {},
   setViewMode(mode) { viewMode = mode; },
-  terrain: { enabled: false },
+  terrain: { enabled: false, baseElevation: 0, points: [] },
   plantingSettings: { growthYears: 5 },
   renderSettings: { preset: "daylight", quality: "high" }
 };
@@ -98,7 +98,13 @@ try {
   let rendered = false;
   let disposed = false;
   let cancelled = false;
-  const canvas = { addEventListener() {}, removeEventListener() {} };
+  const handlers = new Map();
+  const canvas = {
+    addEventListener(name, fn) { handlers.set(name, fn); }, removeEventListener(name) { handlers.delete(name); }, setAttribute() {}, focus() {},
+    getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
+    setPointerCapture() {}, hasPointerCapture() { return true; }, releasePointerCapture() {}
+  };
+  let activeCamera;
   const normalMount = {
     clientWidth: 800, clientHeight: 600,
     appendChild(child) { assert.equal(child, canvas); attached = true; },
@@ -109,7 +115,7 @@ try {
     shadowMap = {};
     setPixelRatio() {}
     setSize() {}
-    render() { rendered = true; }
+    render(scene, camera) { rendered = true; activeCamera = camera; camera.updateMatrixWorld(true); scene.updateMatrixWorld(true); }
     dispose() { disposed = true; }
   };
   globalThis.devicePixelRatio = 1;
@@ -123,6 +129,39 @@ try {
     act(() => { tree.unmount(); });
     tree = undefined;
     assert.ok(disposed && cancelled && !attached, "Normal renderer must be cleaned up on unmount");
+    const placed = [];
+    store.layers = [{ id: "layer-building", elevation: 0, visible: true }];
+    store.activeLayerId = "layer-building";
+    store.activeTool = "massing-polygon";
+    const view = () => React.createElement(ThreeViewport, {
+      massingSettings: { height: 3, elevation: 0 },
+      onMassingPlace(points) { placed.push(points); return true; },
+      onMassingWall(a, b) { placed.push([a, b]); },
+      onStructuralPlace(kind, a, b) { placed.push({ kind, a, b }); }
+    });
+    const pointer = (type, x, z) => {
+      const p = new THREE.Vector3(x, 0, z).project(activeCamera);
+      handlers.get(type)({ button: 0, pointerId: 1, clientX: (p.x + 1) * 400, clientY: (1 - p.y) * 300 });
+    };
+    act(() => { tree = create(view(), { createNodeMock: () => normalMount }); });
+    for (const [x, z] of [[-2,-2],[2,-2],[2,2],[-2,2]]) act(() => { pointer("pointerdown", x,z); pointer("pointerup", x,z); });
+    assert.equal(tree.root.findAllByType("button").find(b => b.children[0] === "Baukörper schließen").props.disabled, false, "draft needs three vertices");
+    act(() => { tree.root.findAllByType("button").find(b => b.children[0] === "Baukörper schließen").props.onClick(); });
+    assert.equal(placed[0].length, 4, "3D polygon closes from real pointer projections");
+    act(() => { tree.unmount(); }); tree = undefined;
+    for (const [tool, count] of [["massing-curve",32],["massing-ellipse",64],["massing-wall",2],["massing-beam",0],["massing-column",0]]) {
+      store.activeTool = tool;
+      act(() => { tree = create(view(), { createNodeMock: () => normalMount }); });
+      act(() => {
+        if (tool === "massing-curve") {
+          for (const [x,z] of [[-2,-2],[2,-2],[2,2],[-2,2]]) { pointer("pointerdown",x,z); pointer("pointerup",x,z); }
+        } else { pointer("pointerdown",-2,-2); pointer("pointermove",2,2); pointer("pointerup",2,2); }
+      });
+      if (tool === "massing-curve") act(() => { tree.root.findAllByType("button").find(b => b.children[0] === "Baukörper schließen").props.onClick(); });
+      const last = placed.at(-1);
+      if (count) assert.equal(last.length, count, tool); else assert.equal(last.kind, tool === "massing-beam" ? "beam" : "column", tool);
+      act(() => { tree.unmount(); }); tree = undefined;
+    }
   } finally {
     THREE.WebGLRenderer = originalRenderer;
   }

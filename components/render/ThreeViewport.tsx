@@ -8,8 +8,11 @@ import { elevationAt } from "@/engines/terrain/terrainEngine";
 import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { addDetailedObject } from "./detailedObjects";
 import { addDetailedPlant } from "./detailedPlants";
+import { addMassingFacade } from "./massingFacade";
+import { addMassingRoof } from "./massingRoof";
 import type { CadEntity, Vec2 } from "@/types/domain";
 import type { LinearCatalogSelection } from "@/core/cad/catalogPlacement";
+import { ellipseFootprint, curvedFootprint, massingControls, snapMassingPoint, type MassingSettings } from "@/core/cad/massing";
 import { makeId } from "@/core/cad/geometry";
 
 function materialDefinition(entity: CadEntity) {
@@ -57,7 +60,7 @@ function addSegment(group: THREE.Group, entity: CadEntity, start: Vec2, end: Vec
   const isHedge = objectType === "hedge";
   const isFence = databaseCategory === "Zäune & Sichtschutz" || objectType === "fence" || objectType === "screen" || objectType === "railing" || objectType === "glass-wall";
   const isScreen = /sichtschutz|windschutz/i.test(entity.name) || objectType === "screen" || objectType === "glass-wall";
-  const isWall = entity.kind === "wall";
+  const isWall = entity.kind === "wall" && entity.metadata?.structuralType !== "beam";
   const height = Math.max(entity.height, isWall ? 0.1 : 0.04);
   const width = Math.max(entity.strokeWidth ?? entity.width, isWall ? 0.05 : 0.08);
   const angle = -Math.atan2(dz, dx);
@@ -280,18 +283,29 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
   return true;
 }
 
-export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
+export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
   linePreset?: LinearCatalogSelection | null;
   onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
   onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
+  massingSettings?: MassingSettings;
+  onMassingPlace?: (points: Vec2[]) => boolean;
+  onMassingWall?: (start: Vec2, end: Vec2) => void;
+  showMassingRoofs?: boolean;
+  editMassing?: boolean;
+  onMassingVertex?: (index: number, point: Vec2) => void;
+  onStructuralPlace?: (kind: "beam" | "column", start: Vec2, end?: Vec2) => void;
+  walkMode?: boolean;
 } = {}) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const cameraStateRef = useRef({ azimuth: Math.atan2(16, 17), elevation: .63, radius: 26 });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [draftCount, setDraftCount] = useState(0);
+  const draftActions = useRef<{ finish: () => void; cancel: () => void } | null>(null);
   const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode,
-    activeTool, activeLayerId, moveEntities, addEntity } = useProjectStore();
-  const interaction = useRef({ linePreset, onLinearPlace, onCatalogPlace });
-  interaction.current = { linePreset, onLinearPlace, onCatalogPlace };
+    activeTool, activeLayerId, moveEntities, addEntity, snapEnabled, gridVisible, orthogonalMode } = useProjectStore();
+  const interaction = useRef({ linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace });
+  interaction.current = { linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace };
+  const targetRef = useRef(new THREE.Vector3(0, .8, 0));
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
 
   useEffect(() => {
@@ -322,8 +336,9 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     const camera = new THREE.PerspectiveCamera(45, mount.clientWidth / Math.max(1, mount.clientHeight), 0.1, 250);
     const initialCamera = cameraStateRef.current;
     const initialHorizontal = Math.cos(initialCamera.elevation) * initialCamera.radius;
-    camera.position.set(Math.sin(initialCamera.azimuth) * initialHorizontal, Math.sin(initialCamera.elevation) * initialCamera.radius, Math.cos(initialCamera.azimuth) * initialHorizontal);
-    camera.lookAt(0, 0.8, 0);
+    camera.position.set(Math.sin(initialCamera.azimuth) * initialHorizontal, Math.sin(initialCamera.elevation) * initialCamera.radius, Math.cos(initialCamera.azimuth) * initialHorizontal)
+      .add(targetRef.current).sub(new THREE.Vector3(0, .8, 0));
+    camera.lookAt(targetRef.current);
 
     const qualityScale = renderSettings.quality === "ultra" ? 2.4 : renderSettings.quality === "high" ? 1.8 : 1.15;
     renderer.setPixelRatio(Math.min(devicePixelRatio, qualityScale));
@@ -409,16 +424,38 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
         continue;
       }
 
+      if (entity.shape === "polygon" && entity.metadata?.landscapeFootprint && entity.points.length >= 3) {
+        const shape = new THREE.Shape();
+        entity.points.forEach((p, i) => i ? shape.lineTo(p.x, -p.y) : shape.moveTo(p.x, -p.y));
+        shape.closePath();
+        const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(.02, entity.height), bevelEnabled: false });
+        geometry.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
+        mesh.position.y = baseY; mesh.receiveShadow = true; mesh.castShadow = true; entityGroup.add(mesh);
+        finishEntity(); continue;
+      }
+
       if (entity.shape === "polygon" && entity.kind === "building" && entity.metadata?.objectType === "custom-building" && entity.points.length >= 3) {
         // CAD points are world-space; shape Y is negated before rotating onto the X/Z plane.
         const shape = new THREE.Shape();
         entity.points.forEach((point, index) => index === 0 ? shape.moveTo(point.x, -point.y) : shape.lineTo(point.x, -point.y));
         shape.closePath();
-        const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(.1, entity.height), bevelEnabled: false });
-        geometry.rotateX(-Math.PI / 2);
-        const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
-        mesh.position.y = baseY; mesh.castShadow = true; mesh.receiveShadow = true;
-        entityGroup.add(mesh); finishEntity(); continue;
+      const hollow = entity.metadata?.massing === true;
+        const slab = (depth: number, y: number) => {
+          const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+          geometry.rotateX(-Math.PI / 2);
+          const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
+          mesh.position.y = y; mesh.castShadow = true; mesh.receiveShadow = true; entityGroup.add(mesh);
+        };
+        if (hollow) {
+          const thickness = Math.min(.25, entity.height / 3);
+          slab(thickness, baseY);
+          if (showMassingRoofs && entity.metadata?.massingRoof !== false) {
+            if (!addMassingRoof(entityGroup, entity, baseY)) slab(thickness, baseY + entity.height - thickness);
+          }
+          addMassingFacade(entityGroup, entity, baseY);
+        } else slab(Math.max(.1, entity.height), baseY);
+        finishEntity(); continue;
       }
 
       if (entity.shape === "line" || entity.shape === "polyline") {
@@ -478,7 +515,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     let azimuth = initialCamera.azimuth;
     let elevation = initialCamera.elevation;
     let radius = initialCamera.radius;
-    let gesture: "orbit" | "move" | "draw" | "click" = "orbit";
+    let gesture: "orbit" | "move" | "draw" | "click" | "massing" = "orbit";
     let dragStart: THREE.Vector3 | null = null;
     let drawStart: THREE.Vector3 | null = null;
     let moveIds: string[] = [];
@@ -486,6 +523,69 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     const preview = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#ffb84d", depthTest: false }));
     preview.visible = false;
     scene.add(preview);
+    let massingPoints: Vec2[] = [];
+    const handles = new THREE.Group();
+    scene.add(handles);
+    const editEntity = editMassing && selectedIds.length === 1 ? entities.find(e => e.id === selectedIds[0] && e.metadata?.massing === true && !e.locked && !layerMap.get(e.layerId)?.locked) : undefined;
+    const editY = editEntity ? elevationAt(terrain, editEntity.position.x, editEntity.position.y) + (layerMap.get(editEntity.layerId)?.elevation ?? 0) + (editEntity.elevationOffset ?? 0) + editEntity.height : 0;
+    if (editEntity) {
+      const sphere = new THREE.SphereGeometry(Math.max(.12, cameraStateRef.current.radius / 180), 12, 8);
+      const material = new THREE.MeshBasicMaterial({ color: "#ffb84d", depthTest: false });
+      massingControls(editEntity).forEach((p, index) => {
+        const handle = new THREE.Mesh(sphere, material);
+        handle.position.set(p.x, editY + .02, p.y); handle.userData.vertexIndex = index; handle.renderOrder = 20; handles.add(handle);
+      });
+    }
+    let vertexIndex: number | null = null;
+    let vertexPosition: Vec2 | null = null;
+    let panning = false;
+    let walking = walkMode;
+    let walkYaw = 0, walkPitch = 0;
+    const walkKeys = new Set<string>();
+    if (walking) {
+      const selected = entities.find(e => selectedIds.includes(e.id) && e.kind === "building");
+      const x = selected?.position.x ?? targetRef.current.x, z = selected?.position.y ?? targetRef.current.z;
+      camera.position.set(x, elevationAt(terrain, x, z) + (selected?.elevationOffset ?? 0) + 1.65, z);
+      camera.rotation.order = "YXZ";
+      camera.rotation.set(walkPitch, walkYaw, 0);
+    }
+    function walkKey(event: KeyboardEvent, down: boolean) {
+      if (!walking || (event.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA/.test(event.target.tagName))) return;
+      const key = event.key.toLowerCase();
+      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e"].includes(key)) {
+        event.preventDefault(); if (down) walkKeys.add(key); else walkKeys.delete(key);
+      }
+    }
+    const walkDown = (e: KeyboardEvent) => walkKey(e, true);
+    const walkUp = (e: KeyboardEvent) => walkKey(e, false);
+    const walkBlur = () => walkKeys.clear();
+    if (walking) { window.addEventListener("keydown", walkDown); window.addEventListener("keyup", walkUp); window.addEventListener("blur", walkBlur); }
+    const massingY = () => (interaction.current.massingSettings?.elevation ?? 0) +
+      (layerMap.get(activeLayerId)?.elevation ?? 0) + elevationAt(terrain, 0, 0);
+    const asPoint = (p: THREE.Vector3): Vec2 => snapMassingPoint({ x: p.x, y: p.z }, entities, snapEnabled || gridVisible, orthogonalMode, massingPoints.at(-1));
+    function showMassing(points: Vec2[], close = false) {
+      const vertices = close && points.length > 2 ? [...points, points[0]] : points;
+      preview.geometry.dispose();
+      preview.geometry = new THREE.BufferGeometry().setFromPoints(vertices.map(p => new THREE.Vector3(p.x, massingY() + .025, p.y)));
+      preview.visible = vertices.length > 1;
+    }
+    function cancelMassing() {
+      massingPoints = []; drawStart = null; pointerDown = false; preview.visible = false; setDraftCount(0);
+    }
+    function finishMassing() {
+      const points = activeTool === "massing-curve" ? curvedFootprint(massingPoints) : massingPoints;
+      if (massingPoints.length >= 3 && interaction.current.onMassingPlace?.(points)) cancelMassing();
+    }
+    function massingKey(event: KeyboardEvent) {
+      if (!["massing-polygon", "massing-curve", "massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) return;
+      if (event.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA|BUTTON/.test(event.target.tagName)) return;
+      if (event.key === "Enter") { event.preventDefault(); finishMassing(); }
+      if (event.key === "Escape") cancelMassing();
+    }
+    if (["massing-polygon", "massing-curve", "massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) {
+      draftActions.current = { finish: finishMassing, cancel: cancelMassing };
+      window.addEventListener("keydown", massingKey);
+    }
 
     function rayAt(event: PointerEvent) {
       const bounds = renderer.domElement.getBoundingClientRect();
@@ -517,19 +617,31 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
 
     function updateCamera() {
       const horizontal = Math.cos(elevation) * radius;
-      camera.position.set(Math.sin(azimuth) * horizontal, Math.sin(elevation) * radius, Math.cos(azimuth) * horizontal);
-      camera.lookAt(0, 0.8, 0);
+      camera.position.set(Math.sin(azimuth) * horizontal, Math.sin(elevation) * radius, Math.cos(azimuth) * horizontal)
+        .add(targetRef.current).sub(new THREE.Vector3(0, .8, 0));
+      camera.lookAt(targetRef.current);
       cameraStateRef.current = { azimuth, elevation, radius };
     }
 
     function pointerStart(event: PointerEvent) {
-      if (event.button !== 0) return;
+      if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
+      renderer.domElement.focus({ preventScroll: true });
       pointerDown = true;
+      panning = event.button !== 0 || activeTool === "pan";
       pointerMoved = false;
       pointerOrigin = { x: event.clientX, y: event.clientY };
       lastPointer = { x: event.clientX, y: event.clientY };
       gesture = "orbit";
-      if (activeTool === "move") {
+      if (walking) { renderer.domElement.setPointerCapture(event.pointerId); return; }
+      const handleHit = editEntity && !panning ? rayAt(event).intersectObjects(handles.children, false)[0] : undefined;
+      if (handleHit) {
+        vertexIndex = handleHit.object.userData.vertexIndex; vertexPosition = null;
+      } else if (panning) {
+        // Navigation only.
+      } else if (["massing-polygon", "massing-curve", "massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) {
+        gesture = "massing";
+        if (["massing-ellipse", "massing-wall", "massing-beam", "massing-column"].includes(activeTool)) drawStart = groundAt(event, massingY());
+      } else if (activeTool === "move") {
         const hit = hitAt(event)?.id ?? "";
       const entity = entities.find(e => e.id === hit);
         const locked = !entity || entity.locked || layerMap.get(entity.layerId)?.locked;
@@ -565,12 +677,48 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     }
 
     function pointerMove(event: PointerEvent) {
+      if ((activeTool === "massing-polygon" || activeTool === "massing-curve") && massingPoints.length) {
+        const point = groundAt(event, massingY());
+        if (point) { const points = [...massingPoints, asPoint(point)]; showMassing(activeTool === "massing-curve" && points.length >= 3 ? curvedFootprint(points) : points); }
+      }
       if (!pointerDown) return;
       const dx = event.clientX - lastPointer.x;
       const dy = event.clientY - lastPointer.y;
       if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) > 4) pointerMoved = true;
       lastPointer = { x: event.clientX, y: event.clientY };
       if (!pointerMoved) return;
+      if (walking) {
+        walkYaw -= dx * .004; walkPitch = Math.max(-1.4, Math.min(1.4, walkPitch - dy * .004));
+        camera.rotation.set(walkPitch, walkYaw, 0, "YXZ"); return;
+      }
+      if (vertexIndex !== null) {
+        const point = groundAt(event, editY);
+        if (point) {
+          vertexPosition = asPoint(point);
+          handles.children[vertexIndex].position.set(point.x, editY + .02, point.z);
+          if (editEntity) {
+            preview.geometry.dispose();
+            const pts = editEntity.points.map((p, i) => i === vertexIndex ? vertexPosition! : p);
+            preview.geometry = new THREE.BufferGeometry().setFromPoints([...pts, pts[0]].map(p => new THREE.Vector3(p.x, editY + .025, p.y)));
+            preview.visible = true;
+          }
+        }
+        return;
+      }
+      if (panning) {
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+        const forward = new THREE.Vector3(Math.sin(azimuth), 0, Math.cos(azimuth));
+        targetRef.current.addScaledVector(right, -dx * radius * .0018).addScaledVector(forward, -dy * radius * .0018);
+        updateCamera(); return;
+      }
+      if (gesture === "massing" && ["massing-ellipse", "massing-wall", "massing-beam"].includes(activeTool) && drawStart) {
+        const point = groundAt(event, massingY());
+        if (point) {
+          if (activeTool === "massing-ellipse") showMassing(ellipseFootprint(asPoint(drawStart), asPoint(point)), true);
+          else showMassing([asPoint(drawStart), asPoint(point)]);
+        }
+        return;
+      }
       if (gesture === "move" && dragStart) {
         const point = groundAt(event, dragStart.y);
         if (point) for (const item of movingGroups) item.object.position.copy(item.origin).add(new THREE.Vector3(point.x - dragStart.x, 0, point.z - dragStart.z));
@@ -595,6 +743,36 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
       if (!pointerDown) return;
       pointerDown = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
+      if (walking) return;
+      if (vertexIndex !== null) {
+        const index = vertexIndex, point = vertexPosition;
+        vertexIndex = null; vertexPosition = null; preview.visible = false;
+        if (point) interaction.current.onMassingVertex?.(index, point);
+        return;
+      }
+      if (panning) { panning = false; return; }
+      if (gesture === "massing") {
+        const point = groundAt(event, massingY());
+        if (!point) return;
+        if ((activeTool === "massing-beam" || activeTool === "massing-column") && drawStart) {
+          const start = asPoint(drawStart), end = asPoint(point);
+          drawStart = null; preview.visible = false;
+          interaction.current.onStructuralPlace?.(activeTool === "massing-beam" ? "beam" : "column", start, end);
+        } else if (activeTool === "massing-wall" && drawStart) {
+          const start = asPoint(drawStart), end = asPoint(point);
+          drawStart = null; preview.visible = false;
+          if (Math.hypot(end.x - start.x, end.y - start.y) >= .02) interaction.current.onMassingWall?.(start, end);
+        } else if (activeTool === "massing-ellipse" && drawStart) {
+          const points = ellipseFootprint(asPoint(drawStart), asPoint(point));
+          drawStart = null; preview.visible = false;
+          if (points.length) interaction.current.onMassingPlace?.(points);
+        } else if ((activeTool === "massing-polygon" || activeTool === "massing-curve") && !pointerMoved && massingPoints.length < (activeTool === "massing-curve" ? 60 : 512)) {
+          const next = asPoint(point), last = massingPoints[massingPoints.length - 1];
+          if (last && Math.hypot(next.x - last.x, next.y - last.y) < .02) return;
+          massingPoints.push(next); setDraftCount(massingPoints.length); showMassing(massingPoints);
+        }
+        return;
+      }
       if (gesture === "move" && dragStart) {
         const end = groundAt(event, dragStart.y);
         const ids = [...moveIds];
@@ -689,10 +867,14 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     }
 
     renderer.domElement.addEventListener("pointerdown", pointerStart);
+    renderer.domElement.tabIndex = 0;
+    renderer.domElement.setAttribute("aria-label", "Interaktiver 3D-Zeichenbereich");
     renderer.domElement.addEventListener("pointermove", pointerMove);
     renderer.domElement.addEventListener("pointerup", pointerEnd);
     renderer.domElement.addEventListener("pointercancel", pointerCancel);
     renderer.domElement.addEventListener("wheel", wheel, { passive: false });
+    const noContextMenu = (event: Event) => event.preventDefault();
+    renderer.domElement.addEventListener("contextmenu", noContextMenu);
 
     function exportRender() {
       renderer.render(scene, camera);
@@ -703,7 +885,17 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     }
     window.addEventListener("algreen:export-render", exportRender);
 
-    const animate = () => {
+    let lastWalkTime = 0;
+    const animate = (time = 0) => {
+      if (walking && lastWalkTime) {
+        const step = Math.min(.05, (time - lastWalkTime) / 1000) * 3;
+        const forward = Number(walkKeys.has("w") || walkKeys.has("arrowup")) - Number(walkKeys.has("s") || walkKeys.has("arrowdown"));
+        const side = Number(walkKeys.has("d") || walkKeys.has("arrowright")) - Number(walkKeys.has("a") || walkKeys.has("arrowleft"));
+        camera.position.x += (-Math.sin(walkYaw) * forward + Math.cos(walkYaw) * side) * step;
+        camera.position.z += (-Math.cos(walkYaw) * forward - Math.sin(walkYaw) * side) * step;
+        camera.position.y += (Number(walkKeys.has("e")) - Number(walkKeys.has("q"))) * step;
+      }
+      lastWalkTime = time;
       renderer.render(scene, camera);
       frame = requestAnimationFrame(animate);
     };
@@ -717,12 +909,16 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
     window.addEventListener("resize", resize);
 
     return () => {
+      window.removeEventListener("keydown", massingKey);
+      window.removeEventListener("keydown", walkDown); window.removeEventListener("keyup", walkUp); window.removeEventListener("blur", walkBlur);
+      draftActions.current = null;
       window.removeEventListener("resize", resize);
       renderer.domElement.removeEventListener("pointerdown", pointerStart);
       renderer.domElement.removeEventListener("pointermove", pointerMove);
       renderer.domElement.removeEventListener("pointerup", pointerEnd);
       renderer.domElement.removeEventListener("pointercancel", pointerCancel);
       renderer.domElement.removeEventListener("wheel", wheel);
+      renderer.domElement.removeEventListener("contextmenu", noContextMenu);
       window.removeEventListener("algreen:export-render", exportRender);
       cancelAnimationFrame(frame);
       const disposedMaterials=new Set<THREE.Material>();
@@ -746,7 +942,7 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
       preview.material.dispose();
       mount.replaceChildren();
     };
-  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, moveEntities, addEntity]);
+  }, [entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, moveEntities, addEntity, showMassingRoofs, editMassing, snapEnabled, gridVisible, orthogonalMode, walkMode]);
 
   if (webglUnavailable) {
     return (
@@ -762,12 +958,17 @@ export function ThreeViewport({ linePreset, onLinearPlace, onCatalogPlace }: {
 
   return (
     <section className="viewportCard threeCard">
-      <div className="viewportTitle"><strong>3D · KONSTRUKTION</strong><span>Objekt ziehen · Freie Fläche ziehen: drehen · Zeichnen: ziehen oder zwei Klicks · Rad: Zoom</span></div>
+      <div className="viewportTitle"><strong>{walkMode ? "3D · INNENANSICHT" : "3D · KONSTRUKTION"}</strong><span>{walkMode ? "WASD: bewegen · Ziehen: umsehen · Q/E: Höhe" : activeTool === "massing-polygon" || activeTool === "massing-curve" ? "Punkte anklicken · Enter schließt den Baukörper" : activeTool === "massing-ellipse" ? "Diagonal ziehen: runden Baukörper aufspannen" : activeTool === "massing-wall" ? "Wand zeichnen: Start und Ende ziehen" : "Objekt ziehen · Freie Fläche ziehen: drehen · Rad: Zoom"}</span></div>
       <div className="renderBadge">{renderSettings.preset} · {renderSettings.quality} · ACES · PBR</div>
       <div className={`threeSelectionHud${selectedNames.length ? " active" : ""}`}>
         {selectedNames.length ? <><strong>{selectedNames.length} gewählt</strong><span>{selectedNames.slice(0, 2).join(" · ")}{selectedNames.length > 2 ? " …" : ""}</span></> : <span>Objekt im 3D-Modell anklicken</span>}
       </div>
       <div ref={mountRef} className="threeViewport" />
+      {(activeTool === "massing-polygon" || activeTool === "massing-curve") && <div className="massingDraftBar" role="status">
+        <span>{draftCount} Eckpunkte</span>
+        <button type="button" disabled={draftCount < 3} onClick={() => draftActions.current?.finish()}>Baukörper schließen</button>
+        <button type="button" onClick={() => draftActions.current?.cancel()}>Umriss verwerfen</button>
+      </div>}
     </section>
   );
 }

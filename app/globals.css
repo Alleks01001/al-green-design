@@ -447,6 +447,20 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioGrid .workspace{height:100%;min-height:0;overflow:hidden}
 .studioGrid .workspace.view-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .studioGrid .viewportCard,.studioGrid .cadCanvas,.studioGrid .threeViewport{min-height:0}
+.massingRibbon{margin-top:7px;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
+.massingTools,.massingSelection{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.massingTools{width:max-content;border-left:3px solid #e2a883;padding-left:8px}
+.massingTools button{min-height:36px;padding:5px 10px}
+.massingTools label,.massingSelection label{display:flex;align-items:center;gap:4px;font-size:12px;color:#ffe1c1;white-space:nowrap}
+.massingTools input,.massingSelection input:not([type=checkbox]),.massingSelection select{min-height:32px;border:1px solid #b77965;border-radius:6px;background:#440a17;color:#fff4ea;padding:4px 6px}
+.massingTools select{min-height:34px;border:1px solid #b77965;border-radius:6px;background:#440a17;color:#fff4ea;padding:4px 6px}
+.massingTools input,.massingSelection input[type=number]{width:70px}
+.massingSelection{overflow-x:auto;margin-top:6px;padding:5px 0;color:#ffe1c1}
+.massingDraftBar{position:absolute;z-index:8;bottom:12px;left:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#440a17;color:white;padding:8px;border-radius:9px;font-size:13px}
+.massingDraftBar button{min-height:34px;padding:5px 9px}
+.massingQuickPlace{display:flex;align-items:center;gap:8px;margin-top:5px;color:#ffe1c1;font-size:12px;overflow-x:auto}
+.massingQuickPlace label{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.massingQuickPlace select{min-height:34px;max-width:260px;background:#440a17;color:#fff4ea;border:1px solid #b77965;border-radius:6px;padding:4px 6px}
 .cadCanvas.tool-catalog-place{cursor:crosshair}
 .linePurposeSelect{display:flex;align-items:center;gap:6px;flex:0 0 auto;font-size:12px;color:#ffe1c1;font-weight:650}
 .linePurposeSelect select{max-width:230px;min-height:32px;border:1px solid #d49979;border-radius:7px;background:#440a17;color:#fff4ea;padding:4px 7px}

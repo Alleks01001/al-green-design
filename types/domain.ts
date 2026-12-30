@@ -6,7 +6,7 @@ export type EntityKind =
   | "surface" | "wall" | "path" | "plant" | "water" | "building" | "opening" | "furniture" | "annotation";
 export type CadShape = "rectangle" | "line" | "polyline" | "circle" | "ellipse" | "polygon" | "symbol";
 export type CadTool =
-  | "select" | "pan" | "move" | "catalog-place"
+  | "select" | "pan" | "move" | "catalog-place" | "massing-polygon" | "massing-ellipse" | "massing-wall" | "massing-curve" | "massing-beam" | "massing-column"
   | "line" | "polyline" | "freehand" | "rectangle" | "rounded" | "circle" | "ellipse" | "polygon"
   | "triangle" | "pentagon" | "hexagon" | "star"
   | "wall" | "wall-chain" | "building-outline" | "fence" | "hedge" | "path" | "terrace" | "bed" | "water" | "pool" | "stairs" | "plant" | "dimension";
