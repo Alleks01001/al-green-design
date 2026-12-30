@@ -448,6 +448,8 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioGrid .workspace.view-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .studioGrid .viewportCard,.studioGrid .cadCanvas,.studioGrid .threeViewport{min-height:0}
 .cadCanvas.tool-catalog-place{cursor:crosshair}
+.linePurposeSelect{display:flex;align-items:center;gap:6px;flex:0 0 auto;font-size:12px;color:#ffe1c1;font-weight:650}
+.linePurposeSelect select{max-width:230px;min-height:32px;border:1px solid #d49979;border-radius:7px;background:#440a17;color:#fff4ea;padding:4px 7px}
 @media(max-width:760px){
   html,body{height:100%;overflow:hidden}
   .studioRibbon{padding:6px 8px}

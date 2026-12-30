@@ -5,6 +5,7 @@ import { boundsIntersect, distance, entityBounds, entityCenter, makeId, polyline
 import { formatDimensionValue, resolveDimensionGeometry } from "@/core/cad/dimensions";
 import { snapPoint, type SnapResult } from "@/core/cad/snap";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
+import type { LinearCatalogSelection } from "@/core/cad/catalogPlacement";
 import { useProjectStore } from "@/stores/projectStore";
 import type { CadEntity, DimensionMode, DimensionUnit, Vec2 } from "@/types/domain";
 
@@ -114,7 +115,11 @@ function snapLabel(mode: SnapResult["mode"]) {
   return "";
 }
 
-export function CadCanvas({ onCatalogPlace }: { onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void }) {
+export function CadCanvas({ onCatalogPlace, linePreset, onLinearPlace }: {
+  onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
+  linePreset?: LinearCatalogSelection | null;
+  onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
+}) {
   const store = useProjectStore();
   const {
     entities,
@@ -303,6 +308,12 @@ export function CadCanvas({ onCatalogPlace }: { onCatalogPlace?: (point: Vec2, e
     if (distance(first, point) < 0.02) return;
     const midpoint = { x: (first.x + point.x) / 2, y: (first.y + point.y) / 2 };
     const segmentLength = distance(first, point);
+
+    if (activeTool === "line" && linePreset && onLinearPlace) {
+      onLinearPlace(linePreset, first, point);
+      setDraftPoints([]);
+      return;
+    }
 
     if (activeTool === "line" || activeTool === "dimension" || activeTool === "path") {
       const isDimension = activeTool === "dimension";
@@ -669,7 +680,7 @@ export function CadCanvas({ onCatalogPlace }: { onCatalogPlace?: (point: Vec2, e
   useEffect(() => {
     setDraftPoints([]);
     setDrag(null);
-  }, [activeTool]);
+  }, [activeTool, linePreset?.id, linePreset?.kind]);
 
   const previewPoint = currentSnap.point;
   const firstDraft = draftPoints[0];

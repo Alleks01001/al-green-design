@@ -19,7 +19,7 @@ const {filterObjects,matchesSearch,objectScopes}=require("@/data/objects/search"
 const {MATERIAL_CATALOG}=require("@/data/materials/catalog");
 const {PLANT_CATALOG}=require("@/data/plants/catalog");
 const {CONSTRUCTION_CATALOG}=require("@/data/constructions/catalog");
-const {createCatalogPlacement,wallLocation}=require("@/core/cad/catalogPlacement");
+const {createCatalogPlacement,createLinearCatalogPlacement,wallLocation}=require("@/core/cad/catalogPlacement");
 const {addDetailedObject}=require("@/components/render/detailedObjects");
 const {addDetailedBuilding}=require("@/components/render/detailedBuildings");
 const {addDetailedPlant}=require("@/components/render/detailedPlants");
@@ -47,6 +47,18 @@ assert.ok(!("error" in hosted));
 assert.equal(hosted.entity.metadata.hostSegmentIndex,1);
 assert.equal(hosted.entity.metadata.hostWallId,wall.id);
 assert.ok("error" in createCatalogPlacement({kind:"material",id:"missing",name:"Material"},pos));
+for(const [kind,id] of [
+  ...OBJECT_CATALOG.filter(d=>d.shape==="line"&&!d.hostRequired).map(d=>["object",d.id]),
+  ...CONSTRUCTION_CATALOG.filter(d=>d.shape==="line").map(d=>["construction",d.id])
+]){
+  const preset={kind,id,name:id}, start={x:1,y:2}, end={x:4,y:6};
+  const result=createLinearCatalogPlacement(preset,start,end);
+  assert.ok(!("error" in result),id);
+  assert.deepEqual(result.entity.points,[start,end],id);
+  assert.equal(result.bim.entityId,result.entity.id);
+  if(result.bim.unit==="m") assert.equal(result.bim.quantity,5,id);
+  assert.ok("error" in createLinearCatalogPlacement(preset,start,start));
+}
 
 // Every configurable roof must have finite geometry and a roof surface visible from above.
 for(const roofStyle of ["gable","flat","shed-roof","hip"]){

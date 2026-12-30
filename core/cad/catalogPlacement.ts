@@ -6,7 +6,23 @@ import { PLANT_CATALOG } from "@/data/plants/catalog";
 import type { BimProperties, CadEntity, Vec2 } from "@/types/domain";
 
 export type CatalogSelection = { kind: "object" | "construction" | "plant" | "material"; id: string; name: string };
+export type LinearCatalogSelection = CatalogSelection & { kind: "object" | "construction" };
 type PlacementResult = { entity: CadEntity; bim: BimProperties; wallHeight?: { id: string; height: number } } | { error: string };
+
+export function createLinearCatalogPlacement(selection: LinearCatalogSelection, start: Vec2, end: Vec2): PlacementResult {
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  if (length < .02) return { error: "Linie ist zu kurz." };
+  const position = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const result = createCatalogPlacement(selection, position);
+  if ("error" in result) return result;
+  if (result.entity.shape !== "line") return { error: "Dieser Eintrag ist kein Linienbauteil." };
+  const { entity, bim } = result;
+  const thickness = entity.width;
+  return { ...result, entity: { ...entity, points: [start, end], position, width: thickness, depth: length,
+    strokeWidth: entity.strokeWidth ?? thickness },
+    bim: { ...bim, quantity: bim.unit === "m" ? length : bim.unit === "m²" ? length * thickness :
+      bim.unit === "m³" ? length * thickness * entity.height : 1 } };
+}
 
 // Project the click onto the nearest segment, including corners of multi-segment walls.
 export function wallLocation(wall: CadEntity, point: Vec2) {

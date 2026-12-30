@@ -14,7 +14,8 @@ import { RenderSettingsPanel } from "@/components/render/RenderSettingsPanel";
 import { GardenAI } from "@/components/ai/GardenAI";
 import { GardenDesignerPanel } from "@/components/ai/GardenDesignerPanel";
 import { StudioCatalog } from "@/components/library/StudioCatalog";
-import { createCatalogPlacement, type CatalogSelection } from "@/core/cad/catalogPlacement";
+import { createCatalogPlacement, createLinearCatalogPlacement, type CatalogSelection, type LinearCatalogSelection } from "@/core/cad/catalogPlacement";
+import { LinePurposeSelect } from "@/components/cad/LinePurposeSelect";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { BimInspector } from "@/components/bim/BimInspector";
 import { StructuralWorkspace } from "@/components/bim/StructuralWorkspace";
@@ -94,6 +95,7 @@ export function StudioShell() {
   const [structuralOpen, setStructuralOpen] = useState(false);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [placement, setPlacement] = useState<CatalogSelection | null>(null);
+  const [linePreset, setLinePreset] = useState<LinearCatalogSelection | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("Neues Gartenprojekt");
   const [newProjectWidth, setNewProjectWidth] = useState(20);
@@ -117,17 +119,35 @@ export function StudioShell() {
 
   function chooseTool(tool: CadTool) {
     setPlacement(null);
+    if (tool !== "line") setLinePreset(null);
     setTool(tool);
     if (viewMode !== "2d" && viewMode !== "split") setViewMode("2d");
     setWorkspace(null);
   }
 
   function chooseCatalog(item: CatalogSelection) {
+    setLinePreset(null);
     setPlacement(item);
     setTool("catalog-place");
     if (viewMode !== "2d" && viewMode !== "split") setViewMode("2d");
     setWorkspace(null);
     setActionMessage(null);
+  }
+
+  function chooseLinePurpose(preset: LinearCatalogSelection | null) {
+    setLinePreset(preset);
+    chooseTool("line");
+    setActionMessage(preset ? `Start- und Endpunkt für „${preset.name}“ setzen.` : "Start- und Endpunkt für freie CAD-Linie setzen.");
+  }
+
+  function placeLinear(preset: LinearCatalogSelection, start: Vec2, end: Vec2) {
+    if (!store.isHydrated) return;
+    const result = createLinearCatalogPlacement(preset, start, end);
+    if ("error" in result) { setActionMessage(result.error); return; }
+    const layer = store.layers.find(item => item.id === result.entity.layerId);
+    if (layer && (layer.locked || !layer.visible)) { setActionMessage("Ziel-Layer ist gesperrt oder ausgeblendet."); return; }
+    store.addEntityWithBim(result.entity, result.bim, `${preset.name} gezeichnet`);
+    setActionMessage(`${preset.name} erstellt · nächste Linie kann direkt gezeichnet werden.`);
   }
 
   function placeCatalog(point: Vec2, clicked?: CadEntity) {
@@ -275,6 +295,7 @@ export function StudioShell() {
           <button type="button" disabled={!store.isHydrated} onClick={() => { setWorkspace(null); setStructuralOpen(true); }}>Statik &amp; Tragwerk</button>
         </nav>
         <div className="ribbonTools" aria-label="Schnellwerkzeuge">
+          <LinePurposeSelect value={linePreset} onChange={chooseLinePurpose} />
           {tools.filter(tool => quickTools.includes(tool.id)).map(tool => (
             <button key={tool.id} type="button" title={tool.label} className={activeTool === tool.id ? "active" : ""} onClick={() => chooseTool(tool.id)}>
               <span className="toolIcon">{tool.icon}</span> {tool.label}
@@ -330,7 +351,7 @@ export function StudioShell() {
 
       <section className="studioGrid">
         <div className={`workspace view-${viewMode}`}>
-          {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} onCatalogPlace={placeCatalog} />}
+          {(viewMode === "2d" || viewMode === "split") && <CadCanvas key={`cad-${projectId}`} onCatalogPlace={placeCatalog} linePreset={linePreset} onLinearPlace={placeLinear} />}
           {(viewMode === "3d" || viewMode === "split") && <ThreeViewport key={`three-${projectId}`} />}
           {viewMode === "front" && <ElevationViewport direction="front" />}
           {viewMode === "side" && <ElevationViewport direction="side" />}
