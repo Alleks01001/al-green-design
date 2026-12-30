@@ -70,6 +70,25 @@ const buildingTools = [
   ["massing-wall", "Innenwand"], ["massing-beam", "Träger"], ["massing-column", "Stütze"]
 ] as const;
 
+const toolPaths: Record<string,string> = {
+  select:"M4 3l15 10-7 1-3 7z",
+  pan:"M8 11V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6h-2c-3 0-5-3-9-9q0-3 3-1l2 2z",
+  move:"M12 2v20M2 12h20M9 5l3-3 3 3M5 9l-3 3 3 3M19 9l3 3-3 3M9 19l3 3 3-3",
+  line:"M3 17h4v4H3zM17 3h4v4h-4zM7 17L17 7",
+  rectangle:"M3 5h18v14H3z",
+  wall:"M3 5h18v14H3zM3 10h18M3 15h18M9 5v5M15 10v5M9 15v4",
+  "massing-polygon":"M3 8l10-5 8 4v10l-10 5-8-4zM3 8l8 4 10-5M11 12v10",
+  "massing-curve":"M3 17C9-6 15 29 21 6M2 15h3v3H2zM19 4h3v3h-3z",
+  "massing-ellipse":"M3 7a9 4 0 1 0 18 0 9 4 0 1 0-18 0v10a9 4 0 0 0 18 0V7",
+  "massing-wall":"M3 9l14-6 4 2v10l-14 6-4-2zM3 9l4 2 14-6M7 11v10",
+  "massing-beam":"M5 3h14v4h-5v10h5v4H5v-4h5V7H5z",
+  "massing-column":"M6 3h12v3H6zM8 6v12M16 6v12M6 18h12v3H6z"
+};
+function ToolIcon({id}:{id:string}) {
+  return <svg className="studioToolIcon" aria-hidden="true" focusable="false" width="17" height="17" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round"><path d={toolPaths[id]}/></svg>;
+}
+
 function Metric({ name, value, min, max, onCommit }: {
   name: string; value: number; min: number; max: number; onCommit: (n: number) => void;
 }) {
@@ -505,11 +524,11 @@ export function StudioShell() {
         <div className="ribbonTools" aria-label="Schnellwerkzeuge">
           <div className="toolGroup">
             {tools.filter(t => quickTools.includes(t.id)).map(tool => <button key={tool.id} type="button" title={tool.label}
-              aria-pressed={!walkMode && !editMassing && activeTool === tool.id} onClick={() => chooseTool(tool.id)}>{tool.label}</button>)}
+              aria-pressed={!walkMode && !editMassing && activeTool === tool.id} onClick={() => chooseTool(tool.id)}><ToolIcon id={tool.id}/>{tool.label}</button>)}
           </div>
           <div className="toolGroup" aria-label="Baukörper in 3D zeichnen">
             {buildingTools.map(([id, label]) => <button key={id} type="button" aria-pressed={activeTool === id}
-              onClick={() => { setFootprintUse("building"); startMassing(id); }}>{label}</button>)}
+              onClick={() => { setFootprintUse("building"); startMassing(id); }}><ToolIcon id={id}/>{label}</button>)}
           </div>
           <button type="button" disabled={!canEdit} onClick={() => { store.duplicateSelected(); chooseTool("select"); }}>Duplizieren</button>
           <button type="button" disabled={!canEdit} onClick={() => { store.deleteSelected(); chooseTool("select"); }}>Löschen</button>
@@ -614,8 +633,8 @@ export function StudioShell() {
         <div className="canvasCommands" ref={setCadHost} />
         <div className="canvasCommands" ref={setCommandHost} />
         {(placement || actionMessage) && <div className="ribbonStatus" role="status" aria-live="polite">
-          {placement && <><strong>{placement.name}</strong> · {placement.kind === "material" ? "Objekt anklicken" : "In die Ansicht klicken · mehrfach platzieren"}
-            <button type="button" onClick={() => chooseTool("select")}>Beenden</button></>}
+          {placement && <><button type="button" onClick={() => chooseTool("select")}>Beenden</button>
+            <strong>{placement.name}</strong> · {placement.kind === "material" ? "Objekt anklicken" : "In die Ansicht klicken · mehrfach platzieren"}</>}
           {actionMessage && <><span>{actionMessage}</span><button type="button" aria-label="Meldung schließen" onClick={() => setActionMessage(null)}>×</button></>}
         </div>}
         <div className="ribbonPanel" hidden={!workspace}>

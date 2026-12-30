@@ -190,6 +190,27 @@ try {
       assert.equal(placed.length,n+1,tool + " accepts two taps");
       resetCamera();
     }
+    // The top command bar takes metric lengths with German or decimal notation.
+    const enter = (length,angle) => {
+      const field = name=>tree.root.findByProps({"aria-label":name});
+      const toggle = tree.root.findAllByProps({className:"preciseToggle"})[0];
+      if(toggle) act(()=>toggle.props.onClick());
+      act(()=>field("Länge in Metern").props.onChange({target:{value:length}}));
+      act(()=>field("Winkel in Grad").props.onChange({target:{value:angle}}));
+      act(()=>field("Kante nach Maß").props.onSubmit({preventDefault(){}}));
+    };
+    store.activeTool="massing-polygon";
+    act(()=>tree.update(view()));
+    tap(0,0);
+    const exactCount=placed.length;
+    enter("0","0");enter("2m","0");enter("4,25","0");enter("3.125","90");enter("4,25","180");enter("3,125","270");
+    assert.equal(placed.length,exactCount+1);
+    assert.deepEqual(placed.at(-1),[{x:0,y:0},{x:4.25,y:0},{x:4.25,y:3.125},{x:0,y:3.125}]);
+    store.activeTool="massing-wall";
+    act(()=>tree.update(view()));
+    tap(0,0); enter("3,75","-30");
+    const [a,b]=placed.at(-1);
+    assert.ok(Math.abs(Math.hypot(b.x-a.x,b.y-a.y)-3.75)<1e-8 && b.y<0);
     store.activeTool = "wall-chain";
     let chain;
     store.addEntity = e => { chain = e; };
@@ -260,6 +281,31 @@ try {
       if (count) assert.equal(last.length, count, tool); else assert.equal(last.kind, tool === "massing-beam" ? "beam" : "column", tool);
       act(() => { tree.unmount(); }); tree = undefined;
     }
+    // Landing on an exposed slab uses that slab's height, not the site below.
+    store.activeTool="catalog-place";
+    store.entities=[ground,upper];
+    let placedOn;
+    act(()=>{tree=create(React.createElement(ThreeViewport,{showMassingRoofs:false,
+      onCatalogPlace:(p,e,y)=>{placedOn={id:e?.id,y};}}),{createNodeMock:()=>normalMount});});
+    act(()=>tree.root.findAllByType("button").find(b=>b.children[0]==="Draufsicht").props.onClick());
+    act(()=>{pointer("pointerdown",0,0,3.25,"touch");pointer("pointerup",0,0,3.25,"touch");});
+    assert.equal(placedOn.id,"upper");
+    assert.ok(Math.abs(placedOn.y-3.25)<1e-5);
+    const terrace={...ground,kind:"surface",height:.16,metadata:{landscapeFootprint:true,landscapeType:"terrace"}};
+    store.entities=[terrace,{...terrace,id:"patio",points:terrace.points.map(p=>({...p,x:p.x+6}))},
+      {...terrace,id:"water",kind:"water",metadata:{landscapeFootprint:true,landscapeType:"water"}}];
+    act(()=>tree.update(view()));
+    const materialOf=id=>activeScene.getObjectByName("entity:"+id).children[0].material;
+    const stone=materialOf("patio"),water=materialOf("water");
+    assert.equal(stone.map,materialOf("lower").map);
+    const maps=new Set([stone.map,stone.bumpMap,water.map,water.bumpMap]);
+    assert.equal(maps.size,4);
+    let freed=0;
+    for(const map of maps)map.addEventListener("dispose",()=>freed++);
+    store.entities=[];
+    act(()=>tree.update(view()));
+    assert.equal(freed,4,"Dispose shared finishes once per project change");
+    act(()=>tree.unmount());tree=undefined;
     // Exercise the real history and persistence reducer independently of the mocked GPU.
     delete require.cache[storePath];
     const {ProjectStoreProvider,useProjectStore} = require(storePath);

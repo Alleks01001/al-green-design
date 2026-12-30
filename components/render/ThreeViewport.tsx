@@ -8,6 +8,7 @@ import { useProjectStore } from "@/stores/projectStore";
 import { elevationAt } from "@/engines/terrain/terrainEngine";
 import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { addDetailedObject } from "./detailedObjects";
+import { surfaceMaps } from "./detailedBuildings";
 import { addDetailedPlant } from "./detailedPlants";
 import { addBedPlanting } from "./plantedBeds";
 import { addMassingFacade } from "./massingFacade";
@@ -289,6 +290,26 @@ const contourTools = ["massing-polygon", "massing-curve", "polygon", "polyline",
 const spanTools = ["massing-ellipse", "massing-wall", "massing-beam", "line", "wall", "rectangle", "circle", "ellipse", "path", "terrace", "bed", "water", "pool", "stairs", "fence", "hedge", "dimension"];
 const linearTools = ["massing-wall", "massing-beam", "line", "wall", "path", "fence", "hedge", "dimension"];
 
+function ExactEdge({onEnter}:{onEnter:(length:number, angle:number)=>void}) {
+  const [open,setOpen]=useState(false);
+  const [length,setLength]=useState("");
+  const [angle,setAngle]=useState("0");
+  const read=(raw:string)=>/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(raw.trim()) ? Number(raw.trim().replace(",", ".")) : NaN;
+  const metres=read(length), degrees=read(angle);
+  const valid=metres>=.02 && metres<=1000 && Math.abs(degrees)<=360;
+  if (!open) return <button type="button" className="preciseToggle" onClick={()=>setOpen(true)}>Länge &amp; Winkel</button>;
+  return <form className="exactEdge" aria-label="Kante nach Maß" onSubmit={event=>{
+    event.preventDefault();
+    if (valid) onEnter(metres,degrees);
+  }}>
+    <label>m<input aria-label="Länge in Metern" inputMode="decimal" placeholder="4,25" value={length} onChange={e=>setLength(e.target.value)}/></label>
+    <label>°<input aria-label="Winkel in Grad" inputMode="decimal" value={angle} onChange={e=>setAngle(e.target.value)} onFocus={e=>e.currentTarget.select()}/></label>
+    <button type="submit" disabled={!valid}>Setzen</button>
+    <button type="button" onClick={()=>setOpen(false)} aria-label="Maßeingabe schließen">×</button>
+    <span>0° → · 90° ↓ · 180° ← · 270° ↑</span>
+  </form>;
+}
+
 const initialView = { azimuth: .51, elevation: .4, radius: 21.5 };
 function viewAngle(aspect: number) {
   // Retain a usable horizontal field on narrow screens.
@@ -318,7 +339,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [draftCount, setDraftCount] = useState(0);
   const [dimension, setDimension] = useState("");
-  const draftActions = useRef<{ finish: () => void; cancel: () => void; back: () => void } | null>(null);
+  const draftActions = useRef<{ finish: () => void; cancel: () => void; back: () => void; enter: (length:number,degrees:number) => void } | null>(null);
   const draft = useRef<{ tool: string; layer: string; points: Vec2[]; anchor: THREE.Vector3 | null }>({ tool: "", layer: "", points: [], anchor: null });
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode,
@@ -422,6 +443,20 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     scene.add(group);
     const layerMap = new Map(layers.map(layer => [layer.id, layer]));
 
+    // Reuse material maps across all garden elements within the scene. The
+    // renderer cleanup releases each shared texture exactly once.
+    const finishes = new Map<string,ReturnType<typeof surfaceMaps>>();
+    function siteFinish(type:"lawn"|"limestone"|"ripples", geometry:THREE.BufferGeometry) {
+      let maps = finishes.get(type);
+      if (!maps) {
+        maps=surfaceMaps(type);
+        finishes.set(type,maps);
+      }
+      const uv = geometry.getAttribute("uv"), pos = geometry.getAttribute("position");
+      const size = type==="limestone" ? 1.8 : type==="lawn" ? 3.2 : 2;
+      for(let i=0;i<pos.count;i++) uv.setXY(i,pos.getX(i)/size,pos.getZ(i)/size);
+      return {...maps,bumpScale:type==="ripples"?.045:.018};
+    }
     const shown = storeyEntities(entities, layers, cut);
     const layerZ = layerMap.get(activeLayerId)?.elevation ?? 0;
     const floorOffset = cut ? Number((cut.floor - layerZ).toFixed(6)) : 0;
@@ -436,7 +471,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       }
       position.needsUpdate = true;
       geometry.computeVertexNormals();
-      const terrainMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#76936f", roughness: 1, metalness: 0, side: THREE.DoubleSide }));
+      const terrainMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: "#819b6d", roughness: 1, metalness: 0, side: THREE.DoubleSide, ...siteFinish("lawn",geometry) }));
       terrainMesh.receiveShadow = true;
       terrainMesh.castShadow = true;
       group.add(terrainMesh);
@@ -486,7 +521,10 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         shape.closePath();
         const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(.02, entity.height), bevelEnabled: false });
         geometry.rotateX(-Math.PI / 2);
-        const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity));
+        const type = entity.metadata.landscapeType;
+        const finish = entity.kind === "water" ? {...siteFinish("ripples",geometry),roughness:.27,opacity:.91}
+          : type==="terrace" || type==="path" ? siteFinish("limestone",geometry) : {};
+        const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity,materialColor(entity),finish));
         mesh.position.y = baseY; mesh.receiveShadow = true; mesh.castShadow = true; entityGroup.add(mesh);
         if (entity.metadata?.landscapeType === "terrace") mesh.userData.supportY = baseY + entity.height;
         if (entity.metadata?.landscapeType === "bed") addBedPlanting(entityGroup, entity, baseY + entity.height, renderSettings.quality);
@@ -716,7 +754,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         event.preventDefault(); actions.current.duplicateSelected();
       }
     }
-    draftActions.current = { finish: finishMassing, cancel: cancelMassing, back: previousPoint };
+    draftActions.current = { finish: finishMassing, cancel: cancelMassing, back: previousPoint, enter: enterEdge };
     window.addEventListener("keydown", massingKey, true);
 
     type ScreenPoint = Pick<PointerEvent, "clientX" | "clientY">;
@@ -954,6 +992,69 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       vertexIndex = null; vertexPosition = null; preview.visible = false;
     }
 
+    function commitSpan(start: Vec2, end: Vec2) {
+      if (Math.hypot(end.x - start.x, end.y - start.y) < .02) { setDimension("Endpunkt weiter entfernt setzen."); return; }
+      if (!linearTools.includes(activeTool) && activeTool !== "circle" && (Math.abs(end.x - start.x) < .01 || Math.abs(end.y - start.y) < .01)) {
+        setDimension("Zweite Ecke diagonal setzen."); return;
+      }
+      if (activeTool === "massing-ellipse") {
+        if (interaction.current.onMassingPlace?.(ellipseFootprint(start, end))) cancelMassing();
+        return;
+      }
+      cancelMassing();
+      if (activeTool === "massing-wall") { interaction.current.onMassingWall?.(start, end); return; }
+      if (activeTool === "massing-beam") { interaction.current.onStructuralPlace?.("beam", start, end); return; }
+      if (activeTool === "line" && interaction.current.linePreset && interaction.current.onLinearPlace) {
+        interaction.current.onLinearPlace(interaction.current.linePreset, start, end);
+      } else {
+        const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
+        const linear = linearTools.includes(activeTool);
+        const preset = ({
+          wall: ["Wand", .25, 3, "mat-concrete"], hedge: ["Hecke", .55, 1.5, "mat-lawn"],
+          fence: ["Zaun", .1, 1.3, "mat-thermowood"], path: ["Weg", 1.2, .08, "mat-paving"],
+          terrace: ["Terrasse", 0, .16, "mat-natural-stone"], bed: ["Beet", 0, .35, "mat-soil"],
+          pool: ["Pool", 0, 1.4, "mat-water"], water: ["Wasserfläche", 0, .18, "mat-water"],
+          stairs: ["Treppe", 0, Math.max(.45, Math.abs(dy) * .25), "mat-natural-stone"],
+          line: ["CAD-Linie", .04, .02], dimension: ["Maß " + length.toFixed(2) + " m", .04, .02],
+          circle: ["Kreis", 0, .08], ellipse: ["Ellipse", 0, .08], rectangle: ["Rechteck", 0, .08]
+        } as Record<string, [string, number, number, string?]>)[activeTool];
+        const kind = activeTool === "wall" || activeTool === "fence" || activeTool === "hedge" ? "wall"
+          : activeTool === "path" ? "path" : activeTool === "water" || activeTool === "pool" ? "water"
+          : activeTool === "line" || activeTool === "dimension" ? "annotation" : activeTool === "stairs" ? "building" : "surface";
+        const width = Math.max(.02, Math.abs(dx)), depth = Math.max(.02, Math.abs(dy));
+        actions.current.addEntity({ id: makeId(activeTool), kind, shape: linear ? "line" : activeTool === "circle" ? "circle" : activeTool === "ellipse" ? "ellipse" : "rectangle",
+          name: preset[0],
+          points: linear ? [start, end] : [], position: linear || activeTool !== "circle" ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } : start,
+          width: linear ? preset[1] : activeTool === "circle" ? length * 2 : width,
+          depth: linear ? length : activeTool === "circle" ? length * 2 : depth,
+          radius: activeTool === "circle" ? length : undefined, elevationOffset: floorOffset,
+          height: cut && activeTool === "wall" ? Math.min(preset[2], cut.ceiling - cut.floor) : preset[2], strokeWidth: linear ? preset[1] : .05,
+          rotation: 0, layerId: activeLayerId, materialId: preset[3], visible: true, locked: false,
+          metadata: activeTool === "dimension" ? { dimension: true, measuredLength: length, drawingPlane: true } :
+            { objectType: activeTool === "bed" ? "planting-bed" : activeTool, drawingPlane: true }
+        }, "In 3D gezeichnet");
+      }
+    }
+
+    function enterEdge(length: number, degrees: number) {
+      if (!validLayer() || pointerDown || navigating) return;
+      const start = drawStart ? asPoint(drawStart) : massingPoints.at(-1);
+      if (!start) return;
+      const angle = degrees * Math.PI / 180;
+      // Explicit dimensions override grid, ortho and nearby object snaps.
+      const round = (n: number) => Number(n.toFixed(9));
+      const end = {x: round(start.x + length * Math.cos(angle)), y: round(start.y + length * Math.sin(angle))};
+      if (!contour) { commitSpan(start,end); return; }
+      if (closed && massingPoints.length >= 3 && Math.hypot(end.x-massingPoints[0].x,end.y-massingPoints[0].y) < 1e-6) {
+        finishMassing(); return;
+      }
+      if (massingPoints.length >= (activeTool === "massing-curve" ? 60 : 512)) {
+        setDimension("Punktgrenze erreicht – jetzt abschließen."); return;
+      }
+      massingPoints.push(end);
+      refreshDraft();
+    }
+
     function pointerEnd(event: PointerEvent) {
       if (finishTouch(event)) return;
       if (!pointerDown || event.pointerId !== pointerId) return;
@@ -1000,47 +1101,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         if (!point || !drawStart) { setDimension("Unterhalb des Horizonts zeichnen."); return; }
         if (startedHere && !pointerMoved && Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < (event.pointerType === "touch" ? 10 : 4)) return;
         const start = asPoint(drawStart), end = asPoint(point, linearTools.includes(activeTool) ? start : undefined);
-        if (Math.hypot(end.x - start.x, end.y - start.y) < .02) { setDimension("Endpunkt weiter entfernt setzen."); return; }
-        if (!linearTools.includes(activeTool) && activeTool !== "circle" && (Math.abs(end.x - start.x) < .01 || Math.abs(end.y - start.y) < .01)) {
-          setDimension("Zweite Ecke diagonal setzen."); return;
-        }
-        if (activeTool === "massing-ellipse") {
-          if (interaction.current.onMassingPlace?.(ellipseFootprint(start, end))) cancelMassing();
-          return;
-        }
-        cancelMassing();
-        if (activeTool === "massing-wall") { interaction.current.onMassingWall?.(start, end); return; }
-        if (activeTool === "massing-beam") { interaction.current.onStructuralPlace?.("beam", start, end); return; }
-        if (activeTool === "line" && interaction.current.linePreset && interaction.current.onLinearPlace) {
-          interaction.current.onLinearPlace(interaction.current.linePreset, start, end);
-        } else {
-          const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
-          const linear = linearTools.includes(activeTool);
-          const preset = ({
-            wall: ["Wand", .25, 3, "mat-concrete"], hedge: ["Hecke", .55, 1.5, "mat-lawn"],
-            fence: ["Zaun", .1, 1.3, "mat-thermowood"], path: ["Weg", 1.2, .08, "mat-paving"],
-            terrace: ["Terrasse", 0, .16, "mat-natural-stone"], bed: ["Beet", 0, .35, "mat-soil"],
-            pool: ["Pool", 0, 1.4, "mat-water"], water: ["Wasserfläche", 0, .18, "mat-water"],
-            stairs: ["Treppe", 0, Math.max(.45, Math.abs(dy) * .25), "mat-natural-stone"],
-            line: ["CAD-Linie", .04, .02], dimension: ["Maß " + length.toFixed(2) + " m", .04, .02],
-            circle: ["Kreis", 0, .08], ellipse: ["Ellipse", 0, .08], rectangle: ["Rechteck", 0, .08]
-          } as Record<string, [string, number, number, string?]>)[activeTool];
-          const kind = activeTool === "wall" || activeTool === "fence" || activeTool === "hedge" ? "wall"
-            : activeTool === "path" ? "path" : activeTool === "water" || activeTool === "pool" ? "water"
-            : activeTool === "line" || activeTool === "dimension" ? "annotation" : activeTool === "stairs" ? "building" : "surface";
-          const width = Math.max(.02, Math.abs(dx)), depth = Math.max(.02, Math.abs(dy));
-          actions.current.addEntity({ id: makeId(activeTool), kind, shape: linear ? "line" : activeTool === "circle" ? "circle" : activeTool === "ellipse" ? "ellipse" : "rectangle",
-            name: preset[0],
-            points: linear ? [start, end] : [], position: linear || activeTool !== "circle" ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } : start,
-            width: linear ? preset[1] : activeTool === "circle" ? length * 2 : width,
-            depth: linear ? length : activeTool === "circle" ? length * 2 : depth,
-            radius: activeTool === "circle" ? length : undefined, elevationOffset: floorOffset,
-            height: cut && activeTool === "wall" ? Math.min(preset[2], cut.ceiling - cut.floor) : preset[2], strokeWidth: linear ? preset[1] : .05,
-            rotation: 0, layerId: activeLayerId, materialId: preset[3], visible: true, locked: false,
-            metadata: activeTool === "dimension" ? { dimension: true, measuredLength: length, drawingPlane: true } :
-              { objectType: activeTool === "bed" ? "planting-bed" : activeTool, drawingPlane: true }
-          }, "In 3D gezeichnet");
-        }
+        commitSpan(start, end);
         return;
       }
       if (activeTool === "catalog-place" && !pointerMoved) {
@@ -1186,6 +1247,8 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     : activeTool === "catalog-place" ? "Einfügepunkt wählen"
     : selectedNames.length ? selectedNames.slice(0, 2).join(" · ") : "Bauteil ziehen · Frei drehen · Zwei Finger: Zoom und Pan";
   const controls = <div className="massingDraftBar" aria-label="3D-Befehle">
+    {draftCount>0 && (contour || linearTools.includes(activeTool)) &&
+      <ExactEdge key={activeTool} onEnter={(m,d)=>draftActions.current?.enter(m,d)}/>}
     {contour && <button type="button" className="finishContour" disabled={draftCount < (openChain ? 2 : 3)} onClick={() => draftActions.current?.finish()}>{finishLabel}</button>}
     {contour && <button type="button" disabled={!draftCount} onClick={() => draftActions.current?.back()} aria-label="Letzten Punkt entfernen">↶ Punkt</button>}
     {(span || contour) && <button type="button" disabled={!draftCount} onClick={() => draftActions.current?.cancel()}>Abbrechen</button>}

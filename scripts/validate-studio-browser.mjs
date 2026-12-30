@@ -95,9 +95,15 @@ async function exercise(browser, url, touch) {
     assert.deepEqual((await model()).selectedIds, [levels[1].id], "OG is pickable");
     await use("Innenwand");
     await point(.46,.43);
-    await point(.54,.43);
+    await use("Länge & Winkel");
+    await toolbar.getByLabel("Länge in Metern").fill("2,375");
+    await toolbar.getByLabel("Winkel in Grad").fill("30");
+    await use("Setzen");
     const partition = (await model()).entities.at(-1);
     assert.equal(partition.name,"Innenwand");
+    const [a,b]=partition.points;
+    assert.ok(Math.abs(Math.hypot(b.x-a.x,b.y-a.y)-2.375)<1e-8,"Typed length overrides snapping");
+    assert.ok(Math.abs(Math.atan2(b.y-a.y,b.x-a.x)-Math.PI/6)<1e-8);
     assert.equal(partition.elevationOffset, levels[1].elevationOffset + .25);
     assert.equal(partition.height,levels[1].height - .5);
     await use("Zeichnen beenden");
@@ -143,10 +149,17 @@ async function exercise(browser, url, touch) {
       assert.deepEqual((await bodies())[0].points, building.points);
     }
     await use("Dach ausblenden");
+    await use("Auswahl");
+    await point(.5,.5);
+    await use("Innen ausbauen");
+    assert.equal(await section.inputValue(),"0");
     await use("Innenwand");
     await point(.44, .47);
     await point(.56, .47);
     assert.ok((await model()).entities.some(e => e.name === "Innenwand" && e.points.length === 2));
+    assert.equal((await model()).entities.at(-1).elevationOffset,.25);
+    await use("Zeichnen beenden");
+    await use("Gesamtmodell");
     await use("Freie Kurve");
     await point(.3, .3);
     await point(.7, .3);
@@ -172,7 +185,7 @@ async function exercise(browser, url, touch) {
     assert.deepEqual((await model()).entities, saved, "A reload must preserve the project");
     assert.deepEqual(errors, []);
     console.log("Chrome/WebGL " + viewport.width + "×" + viewport.height + (touch ? " Touch" : " Maus") +
-      ": volle Breite, Zeichnen, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
+      ": volle Breite, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
   } finally { await ctx.close(); }
 }
 

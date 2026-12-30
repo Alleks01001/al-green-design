@@ -425,9 +425,24 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioRibbon button:focus-visible,.studioRibbon select:focus-visible,.studioRibbon input:focus-visible{outline:2px solid #65dfba;outline-offset:-2px}
 .studioRibbon .ribbonTabs,.studioRibbon .ribbonTools,.studioRibbon .massingTools,.studioRibbon .massingSelection,.studioRibbon .canvasCommands,.studioRibbon .ribbonStatus{margin:0;padding:0;min-width:0;max-width:100%;width:100%;display:flex;align-items:center;gap:4px;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#ad7182 transparent;overscroll-behavior-x:contain;flex-wrap:nowrap}
 .studioRibbon .canvasCommands:empty{display:none}
+.studioRibbon .exactEdge,.studioRibbon .exactEdge label{display:flex;align-items:center;gap:5px}
+.studioRibbon .exactEdge{order:-2;flex:none;color:#b1ecd7}
+.studioRibbon .exactEdge label{font-size:14px}
+.studioRibbon .exactEdge input{box-sizing:border-box;font:inherit;font-variant-numeric:tabular-nums;width:72px;min-width:0;height:32px;border-radius:6px;border:1px solid #87b6a8;background:#fff9f3;color:#36151c;padding:3px 6px}
+.studioRibbon .exactEdge button[type=submit]:enabled{background:#166a55;color:#fff}
+.studioRibbon .canvasCommands button.preciseToggle{color:#abf2dc;border-color:#629788}
+@media(max-width:980px){
+  .studioRibbon .exactEdge input{font-size:16px;width:62px;height:38px}
+  .studioRibbon .exactEdge span{display:none}
+  .studioRibbon .massingDraftBar .finishContour{order:-1}
+}
 .studioRibbon .ribbonTools{border-top:1px solid #704051;padding-top:4px}
 .studioRibbon .ribbonTools>*,.studioRibbon .toolGroup,.studioRibbon .massingTools>*,.studioRibbon .massingSelection>*,.studioRibbon .ribbonStatus>*,.studioRibbon .cadControlRow{flex:none}
 .studioRibbon .toolGroup,.studioRibbon .cadControlRow,.viewCommands{display:flex;align-items:center;flex-wrap:nowrap;gap:3px;padding:0 6px 0 0;border-right:1px solid #794354}
+.studioRibbon .ribbonTools .toolGroup button{display:inline-flex;align-items:center;gap:5px;padding-inline:6px}
+.studioRibbon .studioToolIcon{flex:none;color:#f1c59f}
+.studioRibbon button[aria-pressed=true] .studioToolIcon{color:#36151c}
+.studioRibbon .ribbonStatus button:first-child{color:#bcf4e3;background:#175748;border-color:#76c0a3;min-height:34px}
 .studioRibbon .cadControlRow{margin-left:auto;border:0;padding:0}
 .studioRibbon .massingTools{border:0}
 .studioRibbon .massingQuickPlace{margin-top:0}
@@ -462,6 +477,9 @@ button:disabled{cursor:not-allowed;opacity:.45}
 }
 @media(max-width:980px){
   .studioRibbon .ribbonTools .toolGroup:nth-child(2){order:-1}
+  .studioRibbon .toolGroup .studioToolIcon{width:15px;height:15px}
+  .studioRibbon :is(.ribbonTabs,.ribbonTools,.canvasCommands,.massingTools,.massingSelection){scrollbar-width:none;padding-inline-end:16px;scroll-padding-inline:16px}
+  .studioRibbon .ribbonTools .toolGroup button{padding-inline:5px;gap:4px}
   .studioRibbon .ribbonTools,.studioRibbon .ribbonTabs{gap:2px}
   .studioRibbon .toolGroup{gap:2px}
   .studioRibbon .studioFeedback{display:none}
