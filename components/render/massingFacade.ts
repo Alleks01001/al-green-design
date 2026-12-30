@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import type { CadEntity } from "@/types/domain";
+import { surfaceMaps } from "./detailedBuildings";
+import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 
-// Surface-mounted visual façade panels, not structural openings.
+// Each panel is built in its own local wall plane. A curved outline uses short
+// chords so that every element follows the same footprint and storey level.
 export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number) {
   if (!entity.metadata?.massing) return;
   let faceStyles: Record<string, string> = {};
@@ -11,6 +14,10 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
   const floors = Math.max(1, Math.min(30, Math.round(entity.height / 3.2)));
   const storey = entity.height / floors;
   const frames: THREE.Matrix4[] = [], panes: THREE.Matrix4[] = [], walls: THREE.Matrix4[] = [];
+  const slats: THREE.Matrix4[] = [], ribs: THREE.Matrix4[] = [];
+  const arches: THREE.Matrix4[] = [], archedGlass: THREE.Matrix4[] = [];
+  const finish = MATERIAL_CATALOG.find(m => m.id === entity.materialId);
+  const frameColor = String(entity.metadata.frameColor ?? "#30363a");
   const transform = new THREE.Object3D();
   const matrix = (x: number, y: number, z: number, angle: number, w: number, h: number, d: number) => {
     transform.position.set(x, y, z); transform.rotation.set(0, angle, 0); transform.scale.set(w, h, d);
@@ -29,7 +36,7 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
         walls.push(matrix((a.x + b.x) / 2 + nx * .08, y, (a.y + b.y) / 2 + nz * .08, angle, length + .12, .14, .38));
       }
     }
-    const bays = Math.max(1, Math.min(100, Math.round(length / (style === "windows" || style === "classic" ? 2.8 : 1.8))));
+    const bays = Math.max(1, Math.min(100, Math.round(length / (style === "windows" || style === "classic" || style === "arcade" ? 2.8 : 1.8))));
     const bay = length / bays;
     for (let floor = 0; floor < floors; floor++) for (let j = 0; j < bays; j++) {
       if (walls.length + panes.length >= 12000) break;
@@ -48,12 +55,34 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
         // Leave the doorway open for interior navigation.
         continue;
       }
-      if (!["ribbon", "glazed", "windows", "classic"].includes(String(style)) || bay < .2) {
+      if (style === "arcade" && bay > .7 && storey > 1.4) {
+        const height = storey * .9, span = Math.min(bay * .74, height * .92);
+        const post = (bay - span) / 2;
+        const bottom = baseY + floor * storey;
+        for (const sign of [-1, 1]) {
+          const shift = sign * (span + post) / 2;
+          const px = x + dx / length * shift, pz = z + dz / length * shift;
+          walls.push(matrix(px, y, pz, angle, post + .006, storey, .32));
+          for (const l of [.06, height - span / 2]) {
+            walls.push(matrix(px + nx * .035, bottom + l, pz + nz * .035, angle, post + .075, .11, .42));
+          }
+        }
+        const spring = bottom + height - span / 2;
+        arches.push(matrix(x, spring, z, angle, span, span, .32));
+        archedGlass.push(matrix(x, spring, z, angle, span, span, .028));
+        walls.push(matrix(x, bottom + (height + storey)/2, z, angle, span + .01, storey - height, .32));
+        panes.push(matrix(x, (spring + bottom)/2, z, angle, span, spring - bottom, .028));
+        frames.push(matrix(x, (spring + bottom)/2, z, angle, .055, spring - bottom, .09));
+        frames.push(matrix(x, spring, z, angle, span, .055, .09));
+        continue;
+      }
+      const screen = style === "timber" || style === "fins";
+      if ((!screen && !["ribbon", "glazed", "windows", "classic","arcade"].includes(String(style))) || bay < .075) {
         walls.push(matrix(x, y, z, angle, bay + .015, storey, .2)); continue;
       }
-      const individual = style === "windows" || style === "classic";
-      const width = bay * (individual ? .52 : .94);
-      const height = storey * (style === "glazed" ? .92 : individual ? .62 : .48);
+      const individual = (style === "windows" || style === "classic") && bay > .7;
+      const width = individual ? bay * .52 : bay - Math.min(.065, bay * .12);
+      const height = storey * (style === "glazed" || screen ? .88 : individual ? .62 : .48);
       const strip = (storey - height) / 2, post = (bay - width) / 2;
       for (const sign of [-1, 1]) {
         walls.push(matrix(x, y + sign * (height / 2 + strip / 2), z, angle, bay + .015, strip, .2));
@@ -61,19 +90,53 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
         walls.push(matrix(x + dx / length * shift, y, z + dz / length * shift, angle, Math.max(.01, post), height, .2));
         frames.push(matrix(x, y + sign * (height / 2 - .025), z, angle, width, .05, .12));
       }
-      panes.push(matrix(x + nx * .015, y, z + nz * .015, angle, Math.max(.01, width - .04), Math.max(.01, height - .07), .025));
+      panes.push(matrix(x, y, z, angle, width, height, .025));
+      frames.push(matrix(x + dx/length * width/2, y, z + dz/length * width/2, angle, Math.min(.045, bay*.08), height, .22));
+      if (screen) {
+        const wood = style === "timber";
+        const n = Math.min(40, Math.max(1, Math.round(bay / (wood ? .185 : .54))));
+        for (let k=0;k<n && slats.length + ribs.length < 9000;k++) {
+          const shift = ((k+.5)/n - .5) * bay, offset = wood ? .185 : .255;
+          (wood ? slats : ribs).push(matrix(x+dx/length*shift+nx*offset, y, z+dz/length*shift+nz*offset,
+            angle + (wood ? .23 : -.18), Math.min(bay/n*.48,wood?.061:.052), storey-.045,wood?.135:.295));
+        }
+      }
       if (style === "classic") walls.push(matrix(x + nx * .09, y + height / 2 + .07, z + nz * .09, angle, width + .22, .14, .3));
     }
   }
   const box = new THREE.BoxGeometry(1, 1, 1);
-  for (const [matrices, material] of [
-    [walls, new THREE.MeshStandardMaterial({ color: entity.fillColor ?? "#d8d1ca", roughness: .8 })],
-    [frames, new THREE.MeshStandardMaterial({ color: "#343b42", roughness: .55, metalness: .35 })],
-    [panes, new THREE.MeshStandardMaterial({ color: "#7398a9", roughness: .18, metalness: .15, transparent: true, opacity: .46, depthWrite: false })]
+  const surface = finish?.category === "wood" ? "timber" : finish?.category === "stone" ? "stone" : "plaster";
+  const wall = new THREE.MeshStandardMaterial({ color: entity.fillColor ?? finish?.color ?? "#d8d1ca", roughness: .8,
+    ...surfaceMaps(surface), bumpScale: surface === "plaster" ? .004 : .013 });
+  const glass = new THREE.MeshStandardMaterial({ color: "#7597a2", roughness: .16, metalness: .18, transparent: true,
+    opacity: .48, depthWrite: false, ...surfaceMaps("glass"), bumpScale: 0 });
+  const archProfile = (infill: boolean) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-.5, 0);
+    for (let k=1; k<=28; k++) shape.lineTo(-Math.cos(k*Math.PI/28)/2, Math.sin(k*Math.PI/28)/2);
+    if (!infill) { shape.lineTo(.5,.5); shape.lineTo(-.5,.5); }
+    shape.closePath();
+    return new THREE.ExtrudeGeometry(shape, {depth:1,bevelEnabled:false}).translate(0,0,-.5);
+  };
+  for (const [name, matrices, material] of [
+    ["wall", walls, wall],
+    ["frame", frames, new THREE.MeshStandardMaterial({ color: frameColor, roughness: .46, metalness: .35 })],
+    ["glass", panes, glass],
+    ["slat", slats, new THREE.MeshStandardMaterial({ color: "#cd8950", roughness: .7, ...(slats.length ? surfaceMaps("timber") : {}) })],
+    ["fin", ribs, new THREE.MeshStandardMaterial({ color: frameColor, roughness:.38, metalness:.54 })],
+    ["arch", arches, wall], ["fanlight", archedGlass, glass]
   ] as const) {
-    if (!matrices.length) { material.dispose(); continue; }
-    const mesh = new THREE.InstancedMesh(box, material, matrices.length);
-    matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-    mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh);
+    if (!matrices.length) {
+      if (name !== "arch" && name !== "fanlight") { material.map?.dispose(); material.bumpMap?.dispose(); material.dispose(); }
+      continue;
+    }
+    const geometry = name === "arch" || name === "fanlight" ? archProfile(name === "fanlight") : box;
+    const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
+    mesh.name = "facade:" + name;
+    matrices.forEach((m, i) => {
+      mesh.setMatrixAt(i, m);
+      if (name === "slat") mesh.setColorAt(i, new THREE.Color().setScalar(.8 + .17*Math.sin(i * 42.37)));
+    });
+    mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = material !== glass; mesh.receiveShadow = true; group.add(mesh);
   }
 }

@@ -478,7 +478,7 @@ export function StudioShell() {
             <button type="button" disabled={!canRedo} onClick={redo} title="Strg/Cmd + Umschalt + Z">↷ Wiederholen</button>
         </div>
         <div className="massingTools">
-          {isFootprint && <label>Zeichnen als<select value={footprintUse} onChange={e => setFootprintUse(e.target.value as typeof footprintUse)}>
+          {isFootprint && <label>Zeichnen als<select aria-label="Zeichnen als" value={footprintUse} onChange={e => setFootprintUse(e.target.value as typeof footprintUse)}>
             {Object.entries(footprintLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>}
           {section && <>
@@ -528,24 +528,25 @@ export function StudioShell() {
           <button type="button" disabled={(selectedMassing.elevationOffset ?? 0) + selectedMassing.height > 200} onClick={() => { chooseTool("select"); store.stackStorey(); }}>Geschoss kopieren</button>
           <Metric name="Höhe (m)" min={.1} max={1000} value={selectedMassing.height} onCommit={height => patchMassing({ height })} />
           <Metric name="Unterkante (m)" min={-50} max={200} value={selectedMassing.elevationOffset ?? 0} onCommit={elevationOffset => patchMassing({ elevationOffset })} />
-          <label>Fassade<select value={String(selectedMassing.metadata?.massingFacade ?? "solid")} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingFacade: e.target.value } })}>
-            <option value="solid">Massiv</option><option value="ribbon">Fensterbänder</option><option value="glazed">Glasfassade</option><option value="windows">Einzelfenster</option><option value="classic">Klassisch · Gesimse</option>
+          <label>Fassade<select aria-label="Fassade" value={String(selectedMassing.metadata?.massingFacade ?? "solid")} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingFacade: e.target.value } })}>
+            <option value="solid">Massiv</option><option value="ribbon">Fensterbänder</option><option value="glazed">Glasfassade</option><option value="windows">Einzelfenster</option><option value="classic">Klassisch · Gesimse</option><option value="timber">Holzlamellen</option><option value="arcade">Rundbogen</option><option value="fins">Metallrippen</option>
           </select></label>
-          <label>Einzelfläche<select value={Math.min(faceIndex, selectedMassing.points.length - 1)} onChange={e => setFaceIndex(Number(e.target.value))}>
+          <label>Einzelfläche<select aria-label="Einzelfläche" value={Math.min(faceIndex, selectedMassing.points.length - 1)} onChange={e => setFaceIndex(Number(e.target.value))}>
             {selectedMassing.points.map((_, i) => <option key={i} value={i}>Segment {i + 1}</option>)}
           </select></label>
-          <label>Flächenstil<select value={(() => { try { return JSON.parse(String(selectedMassing.metadata?.massingFaceStyles ?? "{}"))[String(Math.min(faceIndex, selectedMassing.points.length - 1))] ?? "inherit"; } catch { return "inherit"; } })()} onChange={e => {
+          <label>Flächenstil<select aria-label="Flächenstil" value={(() => { try { return JSON.parse(String(selectedMassing.metadata?.massingFaceStyles ?? "{}"))[String(Math.min(faceIndex, selectedMassing.points.length - 1))] ?? "inherit"; } catch { return "inherit"; } })()} onChange={e => {
             let styles: Record<string, string> = {}; try { styles = JSON.parse(String(selectedMassing.metadata?.massingFaceStyles ?? "{}")) ?? {}; } catch { /* reset invalid data */ }
             const key = String(Math.min(faceIndex, selectedMassing.points.length - 1));
             if (e.target.value === "inherit") delete styles[key]; else styles[key] = e.target.value;
             patchMassing({ metadata: { ...selectedMassing.metadata, massingFaceStyles: JSON.stringify(styles) } });
-          }}><option value="inherit">Wie Fassade</option><option value="solid">Massiv</option><option value="ribbon">Fensterband</option><option value="glazed">Glas</option><option value="windows">Fenster</option><option value="classic">Klassisch</option><option value="door">Türfeld</option></select></label>
-          <label>Dachform<select value={String(selectedMassing.metadata?.massingRoofStyle ?? "flat")} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingRoofStyle: e.target.value, massingRoof: true } })}>
+          }}><option value="inherit">Wie Fassade</option><option value="solid">Massiv</option><option value="ribbon">Fensterband</option><option value="glazed">Glas</option><option value="windows">Fenster</option><option value="classic">Klassisch</option><option value="timber">Holzlamellen</option><option value="arcade">Rundbogen</option><option value="fins">Metallrippen</option><option value="door">Türfeld</option></select></label>
+          <label>Dachform<select aria-label="Dachform" value={String(selectedMassing.metadata?.massingRoofStyle ?? "flat")} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingRoofStyle: e.target.value, massingRoof: true } })}>
             <option value="flat">Flach</option><option value="gable">Sattel</option><option value="shed">Pult</option>
           </select></label>
           {selectedMassing.metadata?.massingRoofStyle && selectedMassing.metadata.massingRoofStyle !== "flat" && <label>Firstanstieg (m)<input type="number" min="0.1" max="20" step="0.1" value={Number(selectedMassing.metadata?.massingRoofRise ?? Math.min(selectedMassing.width, selectedMassing.depth) * .22)} onChange={e => { const n = Number(e.target.value); if (n >= .1 && n <= 20) patchMassing({ metadata: { ...selectedMassing.metadata, massingRoofRise: n } }); }} /></label>}
           <label><input type="checkbox" checked={selectedMassing.metadata?.massingRoof !== false} onChange={e => patchMassing({ metadata: { ...selectedMassing.metadata, massingRoof: e.target.checked } })} /> Dach</label>
-          <label>Farbe<input type="color" value={selectedMassing.fillColor ?? "#d8d1ca"} onChange={e => patchMassing({ fillColor: e.target.value })} /></label>
+          <label>Rahmen<input type="color" value={String(selectedMassing.metadata?.frameColor ?? "#30363a")} onChange={e => patchMassing({metadata: {...selectedMassing.metadata,frameColor:e.target.value}})} /></label>
+          <label>Farbe<input type="color" value={selectedMassing.fillColor ?? MATERIAL_CATALOG.find(m => m.id === selectedMassing.materialId)?.color ?? "#d8d1ca"} onChange={e => patchMassing({ fillColor: e.target.value })} /></label>
         </div>}
         <div className="canvasCommands" ref={setCadHost} />
         <div className="canvasCommands" ref={setCommandHost} />

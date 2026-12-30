@@ -9,7 +9,7 @@ type V = [number, number, number];
 
 // Original, deterministic material maps; no external assets, network or canvas.
 // UVs are expressed in metres, so the surface structure does not stretch with the building.
-function surfaceMaps(surface: Surface) {
+export function surfaceMaps(surface: Surface) {
   const size=128, color=new Uint8Array(size*size*4), bump=new Uint8Array(size*size*4);
   for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
     const u=x/size,v=y/size;

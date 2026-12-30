@@ -62,9 +62,11 @@ async function exercise(browser, url, touch) {
     const [building] = await bodies();
     assert.equal(building.points.length, 4);
     assert.equal((await model()).viewMode, "3d");
-    const facade = toolbar.locator(".massingSelection").getByLabel("Fassade", { exact: true });
-    await facade.selectOption("glazed");
-    assert.equal((await bodies())[0].metadata.massingFacade, "glazed");
+    const facade = toolbar.locator(".massingSelection").getByRole("combobox", { name: "Fassade", exact: true });
+    for (const style of ["arcade","timber","glazed"]) {
+      await facade.selectOption(style);
+      assert.equal((await bodies())[0].metadata.massingFacade, style);
+    }
     await use("Geschoss kopieren");
     const levels = await bodies();
     assert.equal(levels.length, 2);

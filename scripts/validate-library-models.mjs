@@ -54,10 +54,17 @@ assert.ok(Math.abs(footprintArea(stretched.points)-footprintArea(controlled.poin
 assert.deepEqual(snapMassingPoint({x:.13,y:.78},[mass.entity],true,false,undefined,.5,false),{x:0,y:1});
 assert.deepEqual(snapMassingPoint({x:1.04,y:2.06},[],true,false),{x:1,y:2.1});
 assert.deepEqual(snapMassingPoint({x:4,y:1},[],false,true,{x:0,y:0}),{x:4,y:0});
-for(const style of ["solid","ribbon","glazed","windows","classic","door"]){
+for(const style of ["solid","ribbon","glazed","windows","classic","door","timber","fins","arcade"]){
   const group=new THREE.Group();
   addMassingFacade(group,{...mass.entity,metadata:{...mass.entity.metadata,massingFacade:style,massingFaceStyles:JSON.stringify({0:style})}},4);
   assert.ok(group.children.length>0,style);
+  if(style==="arcade") assert.ok(group.getObjectByName("facade:fanlight") && group.getObjectByName("facade:arch"));
+  if(style==="timber") assert.ok(group.getObjectByName("facade:slat").count > 50);
+  if(style==="fins") assert.ok(group.getObjectByName("facade:fin").count > 10);
+  for (const mesh of group.children) {
+    assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+    assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
+  }
   group.traverse(o=>{if(o.isMesh){assert.ok(o.count>0);o.dispose?.();o.geometry.dispose();o.material.dispose();}});
 }
 for(const style of ["gable","shed"]){
