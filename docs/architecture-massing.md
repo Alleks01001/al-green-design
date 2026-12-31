@@ -7,6 +7,14 @@
 3. Für andere Formen „Freie Kurve“ durch Kontrollpunkte legen oder „Rundform“ diagonal aufziehen. Mit „Baukörper schließen“ abschließen, „↶ Punkt“ korrigiert die letzte Ecke. Auf dem Touchscreen mit zwei Fingern zoomen und die Ansicht verschieben, ohne einen Punkt zu setzen.
 4. Zum Ändern „Auswahl“ wählen und das Bauteil ziehen. „Ecken bearbeiten“ zeigt einzelne Griffe. Über „Fassade“ den gesamten Baukörper und über „Einzelfläche“ einzelne Segmente ändern. Bei Kurven entspricht ein Segment einem kurzen Teilstück.
 
+## Fassade bearbeiten
+
+1. Oben „Auswahl“ wählen und in 3D auf die Wand tippen. Die türkis umrandete Fläche entspricht der „Einzelfläche“ in der Leiste. „Flächenstil“ wirkt nur auf diese Seite.
+2. „Seite … · Öffnung setzen“ fügt ein Element mittig ein. Für freie Positionen oben unter „Möbel & Garten“ aus „Fenster & Türen“ wählen, auf die Fassade tippen und zum Schluss „Beenden“ drücken.
+3. Das Fenster oder die Tür auswählen. Die Leiste zeigt den Abstand von der ersten Ecke der Seite zur Öffnungsmitte, Breite, Höhe und Brüstung ab Fußboden. „Zur Wand“ wählt den Baukörper wieder aus.
+4. Eine Öffnung muss auf ein einzelnes gerades Segment passen. Zwischen Öffnungen und zum Rand hält der Editor 5 cm frei (Zeichenregel, kein bautechnischer Nachweis). Auf kurzen Kurvenabschnitten sind breite Öffnungen daher nicht möglich.
+5. „Geschoss kopieren“ und „Duplizieren“ übernehmen die eingesetzten Öffnungen mit eigenen IDs. Automatisch erzeugte Fassadenraster sind dagegen Teil des Flächenstils.
+
 ## Etagen und Einrichtung
 
 - „Geschoss kopieren“ erzeugt die nächste Gebäudehülle. Für einen abweichenden Grundriss das Gebäude markieren, „Freier Umriss“ und „Auf Auswahl zeichnen“ wählen.

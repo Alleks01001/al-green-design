@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import type { CadEntity } from "@/types/domain";
+import { slabDepth } from "@/core/cad/massing";
+import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { surfaceMaps } from "./detailedBuildings";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 
 // Each panel is built in its own local wall plane. A curved outline uses short
 // chords so that every element follows the same footprint and storey level.
-export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number) {
+export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number, openings: CadEntity[] = []) {
   if (!entity.metadata?.massing) return;
   let faceStyles: Record<string, string> = {};
   try { faceStyles = JSON.parse(String(entity.metadata.massingFaceStyles ?? "{}")) ?? {}; } catch { /* use default */ }
@@ -19,17 +21,47 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
   const finish = MATERIAL_CATALOG.find(m => m.id === entity.materialId);
   const frameColor = String(entity.metadata.frameColor ?? "#30363a");
   const transform = new THREE.Object3D();
+  let currentFace = 0;
+  const owners = new WeakMap<THREE.Matrix4,number>();
   const matrix = (x: number, y: number, z: number, angle: number, w: number, h: number, d: number) => {
     transform.position.set(x, y, z); transform.rotation.set(0, angle, 0); transform.scale.set(w, h, d);
-    transform.updateMatrix(); return transform.matrix.clone();
+    transform.updateMatrix();
+    const piece = transform.matrix.clone();
+    owners.set(piece,currentFace);
+    return piece;
   };
   for (let i = 0; i < points.length; i++) {
+    currentFace = i;
     const style = faceStyles[String(i)] ?? entity.metadata.massingFacade;
-    const a = points[i], b = points[(i + 1) % points.length], dx = b.x - a.x, dz = b.y - a.y;
-    const length = Math.hypot(dx, dz);
-    if (length < .01) continue;
+    const start = points[i], end = points[(i + 1) % points.length];
+    const total = Math.hypot(end.x-start.x,end.y-start.y);
+    if (total < .01) continue;
+    const ux = (end.x-start.x)/total, uz = (end.y-start.y)/total;
+    const at = (offset: number) => ({x:start.x+ux*offset,y:start.y+uz*offset});
+    const angle = -Math.atan2(uz, ux);
+    // Keep procedural bays only outside authored openings. Do not put an
+    // opaque surface, glass, louvers or automatic door across the reveal.
+    const cuts = hostedOpeningsForSegment(openings, entity.id, i).map(opening=>{
+      const center = Number(opening.metadata?.hostOffsetRatio ?? .5)*total;
+      const bottom = slabDepth(entity) + Number(opening.metadata?.sillHeight ?? 0);
+      return {from:Math.max(0,center-opening.width/2),to:Math.min(total,center+opening.width/2),bottom,top:bottom+opening.height};
+    }).sort((a,b)=>a.from-b.from);
+    const runs: [number,number][] = [];
+    let cursor = 0;
+    for (const cut of cuts) {
+      if (cut.from>cursor) runs.push([cursor,cut.from]);
+      const center = at((cut.from+cut.to)/2);
+      for(const [low,high] of [[0,cut.bottom],[cut.top,entity.height]]) {
+        if(high-low>.0001 && cut.to>cut.from)
+          walls.push(matrix(center.x,baseY+(high+low)/2,center.y,angle,cut.to-cut.from,high-low,.2));
+      }
+      cursor=Math.max(cursor,cut.to);
+    }
+    if(cursor<total) runs.push([cursor,total]);
+    for (const [from,to] of runs) {
+    const a=at(from), b=at(to), length=to-from, dx=b.x-a.x, dz=b.y-a.y;
+    if(length<.001) continue;
     const nx = (signed > 0 ? dz : -dz) / length, nz = (signed > 0 ? -dx : dx) / length;
-    const angle = -Math.atan2(dz, dx);
     if (style === "classic") {
       for (let floor = 0; floor <= floors; floor++) {
         const y = baseY + Math.min(entity.height - .04, Math.max(.04, floor * storey));
@@ -42,7 +74,7 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
       if (walls.length + panes.length >= 12000) break;
       const t = (j + .5) / bays, x = a.x + dx * t, z = a.y + dz * t;
       const y = baseY + (floor + .5) * storey;
-      if (style === "door" && floor === 0 && j === Math.floor(bays / 2) && bay >= .9 && storey >= 2.1) {
+      if (!cuts.length && style === "door" && floor === 0 && j === Math.floor(bays / 2) && bay >= .9 && storey >= 2.1) {
         const doorWidth = Math.min(1.15, bay * .8), doorHeight = Math.min(2.15, storey - .12);
         const post = (bay - doorWidth) / 2;
         for (const sign of [-1, 1]) {
@@ -103,6 +135,7 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
       }
       if (style === "classic") walls.push(matrix(x + nx * .09, y + height / 2 + .07, z + nz * .09, angle, width + .22, .14, .3));
     }
+    }
   }
   const box = new THREE.BoxGeometry(1, 1, 1);
   const surface = finish?.category === "wood" ? "timber" : finish?.category === "stone" ? "stone" : "plaster";
@@ -133,6 +166,7 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
     const geometry = name === "arch" || name === "fanlight" ? archProfile(name === "fanlight") : box;
     const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
     mesh.name = "facade:" + name;
+    mesh.userData.facadeFaces = matrices.map(matrix => owners.get(matrix));
     matrices.forEach((m, i) => {
       mesh.setMatrixAt(i, m);
       if (name === "slat") mesh.setColorAt(i, new THREE.Color().setScalar(.8 + .17*Math.sin(i * 42.37)));

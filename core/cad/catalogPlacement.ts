@@ -1,5 +1,5 @@
 import { makeId } from "./geometry";
-import { createHostedOpeningEntity, wallSegment } from "./openings";
+import { createHostedOpeningEntity, isFacadeHost, openingClearance, segmentCount, wallSegment } from "./openings";
 import { OBJECT_CATALOG } from "@/data/objects/catalog";
 import { CONSTRUCTION_CATALOG } from "@/data/constructions/catalog";
 import { PLANT_CATALOG } from "@/data/plants/catalog";
@@ -25,9 +25,10 @@ export function createLinearCatalogPlacement(selection: LinearCatalogSelection, 
 }
 
 // Project the click onto the nearest segment, including corners of multi-segment walls.
-export function wallLocation(wall: CadEntity, point: Vec2) {
+export function wallLocation(wall: CadEntity, point: Vec2, face?: number) {
   let best: { index: number; ratio: number; distance: number } | undefined;
-  for (let index = 0; index < wall.points.length - 1; index++) {
+  for (let index = 0; index < segmentCount(wall); index++) {
+    if (face !== undefined && face !== index) continue;
     const segment = wallSegment(wall, index);
     if (!segment) continue;
     const { start, end } = segment;
@@ -39,12 +40,18 @@ export function wallLocation(wall: CadEntity, point: Vec2) {
   return best;
 }
 
-export function createCatalogPlacement(selection: CatalogSelection, position: Vec2, host?: CadEntity): PlacementResult {
+export function createCatalogPlacement(selection: CatalogSelection, position: Vec2, host?: CadEntity, face?: number): PlacementResult {
   if (selection.kind === "object") {
     const d = OBJECT_CATALOG.find(item => item.id === selection.id);
     if (!d) return { error: "Objekt nicht gefunden." };
-    const location = host?.kind === "wall" ? wallLocation(host, position) : undefined;
-    if (d.hostRequired && (!host || !location)) return { error: "Für Türen und Fenster direkt auf eine Wand klicken." };
+    const location = d.hostRequired && host && (host.kind === "wall" || isFacadeHost(host)) ? wallLocation(host, position,face) : undefined;
+    if (d.hostRequired) {
+      if (!host || !location || (isFacadeHost(host) && face === undefined && location.distance > .35))
+        return { error: "Für Türen und Fenster direkt auf die Fassade oder Wand tippen." };
+      if (host.locked) return { error: "Die Wand ist gesperrt." };
+      if (isFacadeHost(host) && (d.sillHeight ?? 0) + d.height > openingClearance(host) - .05 + 1e-6)
+        return { error: "Die Öffnung ist zu hoch für dieses Geschoss." };
+    }
     const entity: CadEntity | null = d.hostRequired && host && location
       ? createHostedOpeningEntity(d, host, location.ratio, location.index)
       : {
@@ -62,7 +69,7 @@ export function createCatalogPlacement(selection: CatalogSelection, position: Ve
       };
     if (!entity) return { error: "Die Wand ist für diese Öffnung zu kurz." };
     const required = (d.sillHeight ?? 0) + d.height + .15;
-    return { entity, ...(d.hostRequired && host && host.height < required ? { wallHeight: { id: host.id, height: required } } : {}),
+    return { entity, ...(d.hostRequired && host && !isFacadeHost(host) && host.height < required ? { wallHeight: { id: host.id, height: required } } : {}),
       bim: { entityId: entity.id, category: d.category, classification: d.classification, phase: "Neubau",
         unit: d.unit, quantity: 1, wastePercent: 0, unitPrice: d.unitPrice, laborUnitPrice: 0,
         carbonKgPerUnit: d.carbonKgPerUnit, maintenanceCycle: d.maintenanceCycle,

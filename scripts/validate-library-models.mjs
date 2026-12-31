@@ -125,6 +125,30 @@ const hosted=createCatalogPlacement({kind:"object",id:opening.id,name:opening.na
 assert.ok(!("error" in hosted));
 assert.equal(hosted.entity.metadata.hostSegmentIndex,1);
 assert.equal(hosted.entity.metadata.hostWallId,wall.id);
+const {facadeIssue,moveHostedOpening,syncHostedOpenings}=require("@/core/cad/openings");
+const hostBody=mass.entity;
+const windowDef={kind:"object",id:"obj-window-standard",name:"Fenster"};
+const aperture=createCatalogPlacement(windowDef,{x:0,y:2},hostBody).entity;
+assert.equal(aperture.metadata.hostSegmentIndex,3,"Last-to-first edge is a real wall");
+assert.ok(Math.abs(aperture.elevationOffset-5.15)<1e-6);
+assert.ok(Math.abs(aperture.depth-.24)<1e-6);
+const entry=createCatalogPlacement({kind:"object",id:"obj-door-entry",name:"Tür"},{x:0,y:4},hostBody).entity;
+assert.equal(entry.elevationOffset,4.25);
+assert.equal(facadeIssue([hostBody,entry,aperture]),null);
+const conflict=moveHostedOpening(entry,{x:0,y:-1.6},[hostBody,entry,aperture]);
+assert.ok(facadeIssue([hostBody,conflict,aperture]));
+assert.ok("error" in createCatalogPlacement(windowDef,{x:4,y:3},hostBody));
+assert.ok("error" in createCatalogPlacement(windowDef,{x:0,y:2},{...hostBody,height:2}));
+for(const style of ["solid","glazed","classic","arcade","timber","fins","door"]) {
+  const group=new THREE.Group();
+  addMassingFacade(group,{...hostBody,metadata:{...hostBody.metadata,massingFacade:style}},4,[aperture,entry]);
+  group.updateMatrixWorld(true);
+  const hits=(y,z)=>new THREE.Raycaster(new THREE.Vector3(-1,y,z),new THREE.Vector3(1,0,0),0,1.5).intersectObject(group,true);
+  assert.equal(hits(5.5,2).length,0,style+": clear window");
+  assert.equal(hits(4.4,4).length,0,style+": clear door");
+  assert.ok(hits(4.8,2).length>0 && hits(6.7,2).length>0,style+": intact sill and lintel");
+  assert.ok(hits(4.8,2).every(h=>h.object.userData.facadeFaces[h.instanceId]===3));
+}
 assert.ok("error" in createCatalogPlacement({kind:"material",id:"missing",name:"Material"},pos));
 for(const [kind,id] of [
   ...OBJECT_CATALOG.filter(d=>d.shape==="line"&&!d.hostRequired).map(d=>["object",d.id]),

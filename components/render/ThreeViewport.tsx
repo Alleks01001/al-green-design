@@ -316,13 +316,15 @@ function viewAngle(aspect: number) {
   return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(Math.PI / 8) * Math.max(1, 1.14 / Math.max(.45, aspect))));
 }
 
-export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper", linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
+export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footprintLabel = "Baukörper", linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, showMassingRoofs = true, editMassing = false, onMassingVertex, onStructuralPlace, walkMode = false }: {
   cut?: StoreyCut;
   commandHost?: HTMLElement | null;
   footprintLabel?: string;
   linePreset?: LinearCatalogSelection | null;
   onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
-  onCatalogPlace?: (point: Vec2, entity?: CadEntity, support?: number) => void;
+  onCatalogPlace?: (point: Vec2, entity?: CadEntity, support?: number, face?: number) => void;
+  activeFace?: number;
+  onFacePick?: (face?: number) => void;
   massingSettings?: MassingSettings;
   onMassingPlace?: (points: Vec2[]) => boolean;
   onMassingWall?: (start: Vec2, end: Vec2) => void;
@@ -349,8 +351,8 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
   const drawing = contour || span || activeTool === "massing-column";
   const actions = useRef({ setSelectedIds, moveEntities, addEntity, undo, redo, deleteSelected, duplicateSelected });
   actions.current = { setSelectedIds, moveEntities, addEntity, undo, redo, deleteSelected, duplicateSelected };
-  const interaction = useRef({ linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace });
-  interaction.current = { linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace };
+  const interaction = useRef({ onFacePick, linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace });
+  interaction.current = { onFacePick, linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace };
   const targetRef = useRef(new THREE.Vector3(0, 1.95, 0));
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
   const navigation = useRef<(mode: "home" | "in" | "out" | "top") => void>(() => {});
@@ -483,13 +485,14 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       }
     }
 
+    const openings = shown.filter(e=>e.metadata?.architectureOpening);
     for (const entity of shown) {
       if (entity.kind === "annotation" && entity.shape !== "line" && entity.shape !== "polyline") continue;
       const selected = selectedIds.includes(entity.id);
       const layerElevation = layerMap.get(entity.layerId)?.elevation ?? 0;
       // A level floor must stay on the drawing plane when the site slopes.
       const fixedDatum = entity.metadata?.massing || entity.metadata?.drawingPlane ||
-        (entity.metadata?.hostWallId && shown.find(e => e.id === entity.metadata?.hostWallId)?.metadata?.drawingPlane);
+        (entity.metadata?.hostWallId && shown.some(e => e.id === entity.metadata?.hostWallId && (e.metadata?.drawingPlane || e.metadata?.massing)));
       const terrainY = fixedDatum ? elevationAt(terrain, 0, 0) : elevationAt(terrain, entity.position.x, entity.position.y);
       const baseY = terrainY + layerElevation + (entity.elevationOffset ?? 0);
       const entityGroup = new THREE.Group();
@@ -550,7 +553,17 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
           if (!cut && showMassingRoofs && entity.metadata?.massingRoof !== false) {
             if (!addMassingRoof(entityGroup, entity, baseY)) slab(thickness, baseY + entity.height - thickness);
           }
-          addMassingFacade(entityGroup, { ...entity, fillColor: materialColor(entity) }, baseY);
+          addMassingFacade(entityGroup, { ...entity, fillColor: materialColor(entity) }, baseY, openings);
+          if (selected && selectedIds.length===1 && activeFace!==undefined && entity.points[activeFace] && !editMassing && !walkMode) {
+            const a = entity.points[activeFace], b = entity.points[(activeFace+1)%entity.points.length];
+            const y = baseY + entity.height + .035;
+            const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(a.x,baseY,a.y),new THREE.Vector3(a.x,y,a.y),
+              new THREE.Vector3(b.x,y,b.y),new THREE.Vector3(b.x,baseY,b.y)
+            ]),new THREE.LineBasicMaterial({color:"#00bfa0",depthTest:false,transparent:true}));
+            border.name="active-facade";border.userData.pickable=false;border.renderOrder=90;
+            entityGroup.add(border);
+          }
         } else slab(Math.max(.1, entity.height), baseY);
         finishEntity(); continue;
       }
@@ -624,6 +637,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
     let pointerId: number | null = null;
     let startedHere = false;
     let moveIds: string[] = [];
+    let pickedFace: number | undefined;
     let movingGroups: { object: THREE.Object3D; origin: THREE.Vector3 }[] = [];
     const preview = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#ffb84d", depthTest: false }));
     preview.visible = false;
@@ -775,7 +789,8 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
           if (typeof current.userData.entityId === "string") {
             const surface = hit.object.userData.supportY;
             const support = typeof surface === "number" && Math.abs(hit.point.y - surface) < .001 ? surface - datum : undefined;
-            return { id: current.userData.entityId as string, point: hit.point, support };
+            const face: number | undefined = hit.instanceId === undefined ? undefined : hit.object.userData.facadeFaces?.[hit.instanceId];
+            return { id: current.userData.entityId as string, point: hit.point, support, face };
           }
           current = current.parent;
         }
@@ -878,9 +893,12 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
             (!site || activeTool === "move") && !editEntity) {
           moveIds = (selectedIds.includes(entity.id) ? selectedIds : [entity.id]).filter(id =>
             visible.some(e => e.id === id && !e.locked && !layerMap.get(e.layerId)?.locked));
+          pickedFace = hit.face;
           dragStart = hit.point.clone();
           gesture = "move";
-          movingGroups = group.children.filter(o => moveIds.includes(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
+          const previewIds = new Set(moveIds);
+          for (const opening of openings) if (previewIds.has(String(opening.metadata?.hostWallId))) previewIds.add(opening.id);
+          movingGroups = group.children.filter(o => previewIds.has(o.userData.entityId)).map(object => ({ object, origin: object.position.clone() }));
         } else if (activeTool === "move") gesture = "click";
       } else gesture = "click";
     }
@@ -1093,6 +1111,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
         const delta = end ? { x: end.x - dragStart.x, y: end.z - dragStart.z } : null;
         resetGesture();
         actions.current.setSelectedIds(ids);
+        if (!pointerMoved && ids.length === 1) interaction.current.onFacePick?.(pickedFace);
         if (pointerMoved && delta) actions.current.moveEntities(ids, delta, "In 3D verschoben");
         return;
       }
@@ -1107,8 +1126,8 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       if (activeTool === "catalog-place" && !pointerMoved) {
         const point = groundAt(event, massingY());
         const hit = hitAt(event);
-        const target = cut ? point : hit?.point ?? point;
-        if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id), hit?.support);
+        const target = cut && hit?.face === undefined ? point : hit?.point ?? point;
+        if (target) interaction.current.onCatalogPlace?.({ x: target.x, y: target.z }, entities.find(e => e.id === hit?.id), hit?.support, hit?.face);
         return;
       }
       if (pointerMoved || event.altKey || drawing) return;
@@ -1221,7 +1240,7 @@ export function ThreeViewport({ cut, commandHost, footprintLabel = "Baukörper",
       sun.shadow.dispose();
       renderer.renderLists?.dispose();
     };
-  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, cut, contour, span, drawing]);
+  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, cut, contour, span, drawing, activeFace]);
 
   if (webglUnavailable) {
     return (

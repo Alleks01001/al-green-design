@@ -451,6 +451,10 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioRibbon .floorDatum{font-size:13px;color:#a6e2ca;font-variant-numeric:tabular-nums;padding-inline:5px}
 .studioRibbon .massingQuickPlace select{width:175px}
 .studioRibbon .massingSelection{padding-top:4px;border-top:1px solid #704051}
+.studioRibbon .massingSelection strong{color:#f4dac8;font-size:13px;font-weight:600}
+.studioRibbon .massingSelection .faceActions{order:-2}
+.studioRibbon .massingSelection .faceActions select{max-width:215px;background:#175748;border-color:#76c0a3;color:#f7fff5}
+.studioRibbon .ribbonStatus[role=alert]{white-space:normal;color:#ffe0bf;line-height:1.25}
 .studioRibbon .massingSelection input[type=color]{width:36px}
 .studioRibbon .massingTools select,.studioRibbon .massingTools input,.studioRibbon .massingSelection select,.studioRibbon .massingSelection input:not([type=checkbox]){background:#481e2a;border-color:#875263;min-height:32px;font-size:13px}
 .studioRibbon .cadControlRow .toggleOn{background:#603243;color:#ffe0bc}

@@ -281,6 +281,18 @@ try {
       if (count) assert.equal(last.length, count, tool); else assert.equal(last.kind, tool === "massing-beam" ? "beam" : "column", tool);
       act(() => { tree.unmount(); }); tree = undefined;
     }
+    // A ray into the facade, not the roof, must identify the wall on click.
+    let picked;
+    const square=createMassing(corners,{height:3.2,elevation:0},"layer-building").entity;
+    store.entities=[square];store.selectedIds=[square.id];store.activeTool="select";
+    act(()=>{tree=create(React.createElement(ThreeViewport,{onFacePick:face=>{picked=face;}}),{createNodeMock:()=>normalMount});});
+    act(()=>{pointer("pointerdown",0,2,1.4,"touch");pointer("pointerup",0,2,1.4,"touch");});
+    assert.equal(picked,2,"Touch picks the actual visible facade");
+    act(()=>{pointer("pointerdown",2,0,1.4);pointer("pointerup",2,0,1.4);});
+    assert.equal(picked,1,"Mouse picks adjacent facade");
+    act(()=>tree.update(React.createElement(ThreeViewport,{activeFace:1})));
+    assert.ok(activeScene.getObjectByName("active-facade"));
+    act(()=>tree.unmount());tree=undefined;
     // Landing on an exposed slab uses that slab's height, not the site below.
     store.activeTool="catalog-place";
     store.entities=[ground,upper];
@@ -352,6 +364,44 @@ try {
     assert.notEqual(saved.entities.at(-1).metadata.massingRoof,false);
     act(() => current.redo());
     assert.equal(saved.entities.at(-1).elevationOffset,3);
+    const {createCatalogPlacement}=require("@/core/cad/catalogPlacement");
+    const shell=createMassing(corners,{height:3.2,elevation:0},"layer-building");
+    act(()=>current.addEntityWithBim(shell.entity,shell.bim));
+    const makeOpening = (id,y)=>createCatalogPlacement({kind:"object",id,name:id},{x:-2,y},shell.entity);
+    const door=makeOpening("obj-door-entry",1), win=makeOpening("obj-window-standard",-1);
+    act(()=>current.addEntityWithBim(door.entity,door.bim));
+    act(()=>current.addEntityWithBim(win.entity,win.bim));
+    const beforeBlocked=JSON.stringify(saved.entities);
+    act(()=>current.moveEntities([door.entity.id],{x:0,y:-1.6}));
+    assert.match(current.openingError,/Abstand/);
+    assert.equal(JSON.stringify(saved.entities),beforeBlocked,"Overlapping apertures are rejected, not silently moved");
+    act(()=>current.updateEntity(shell.entity.id,{height:2.1}));
+    assert.match(current.openingError,/Öffnung/);
+    assert.equal(JSON.stringify(saved.entities),beforeBlocked,"Do not clip a door when lowering the ceiling");
+    act(()=>current.setSelectedIds([shell.entity.id]));
+    act(()=>current.stackStorey());
+    const copy=saved.entities.find(e=>e.id===saved.selectedIds[0]);
+    const copiedOpenings=saved.entities.filter(e=>e.metadata?.hostWallId===copy.id);
+    assert.equal(copiedOpenings.length,2);
+    assert.equal(current.openingError,undefined);
+    assert.equal(copiedOpenings[0].elevationOffset,3.45);
+    assert.equal(saved.bim.find(b=>b.entityId===copiedOpenings[1].id).custom.hostWallId,copy.id);
+    act(()=>current.updateEntity(copy.id,{rotation:90}));
+    act(()=>current.moveEntities([copy.id],{x:3,y:1}));
+    const movedDoor=saved.entities.find(e=>e.id===copiedOpenings[0].id);
+    assert.ok(Math.abs(movedDoor.position.x-2)<1e-6 && Math.abs(movedDoor.position.y+1)<1e-6);
+    assert.deepEqual(saved.entities.find(e=>e.id===door.entity.id).position,door.entity.position);
+    act(()=>current.duplicateSelected());
+    const dupe=saved.selectedIds[0];
+    assert.equal(saved.entities.filter(e=>e.metadata?.hostWallId===dupe).length,2);
+    act(()=>current.deleteSelected());
+    assert.equal(saved.entities.some(e=>e.metadata?.hostWallId===dupe),false);
+    act(()=>current.undo());
+    const geometry=saved.entities;
+    act(()=>current.importProjectFile(current.exportProjectFile()));
+    assert.deepEqual(saved.entities,geometry);
+    assert.equal(saved.entities.filter(e=>e.metadata?.hostWallId===dupe).length,2);
+    console.log("Fassade: Öffnungen, Überschneidung, Höhen, Türen je Geschoss, Duplikat, Drehung und Wiederöffnen OK.");
     act(() => { tree.unmount(); }); tree=undefined;
     console.log("3D: Touch, Entwurf, Wandzug, Verschieben, Kurvengriff, Abbruch, Geometrie/BIM, Geschoss und Undo/Redo OK.");
   } finally {

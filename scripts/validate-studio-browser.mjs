@@ -81,6 +81,27 @@ async function exercise(browser, url, touch) {
       await facade.selectOption(style);
       assert.equal((await bodies())[0].metadata.massingFacade, style);
     }
+    const chooseFace=toolbar.getByRole("combobox",{name:"Einzelfläche",exact:true});
+    await chooseFace.selectOption("3");
+    await toolbar.getByLabel("Öffnung in Fassadenmitte").selectOption("obj-window-standard");
+    const exteriorWindow=(await model()).entities.at(-1);
+    assert.equal(exteriorWindow.metadata.hostWallId,building.id);
+    assert.equal(exteriorWindow.metadata.hostSegmentIndex,3);
+    assert.equal(exteriorWindow.elevationOffset,1.15);
+    const openingWidth=toolbar.locator('[aria-label="Öffnung bearbeiten"]').getByLabel("Breite (m)",{exact:true});
+    await openingWidth.fill("1.45");
+    await openingWidth.blur();
+    await use("Zur Wand");
+    assert.equal(await chooseFace.inputValue(),"3");
+    assert.equal((await model()).entities.at(-1).width,1.45);
+    await use("Geschoss kopieren");
+    const cloneWindow=(await model()).entities.at(-1);
+    assert.equal(cloneWindow.metadata.hostWallId,(await bodies())[1].id);
+    assert.ok(Math.abs(cloneWindow.elevationOffset-4.35)<1e-6);
+    await use("↶ Rückgängig");
+    await use("↶ Rückgängig");
+    await use("↶ Rückgängig");
+    assert.equal((await model()).entities.some(e=>e.id===exteriorWindow.id),false);
     await use("Geschoss kopieren");
     const levels = await bodies();
     assert.equal(levels.length, 2);
@@ -185,7 +206,7 @@ async function exercise(browser, url, touch) {
     assert.deepEqual((await model()).entities, saved, "A reload must preserve the project");
     assert.deepEqual(errors, []);
     console.log("Chrome/WebGL " + viewport.width + "×" + viewport.height + (touch ? " Touch" : " Maus") +
-      ": volle Breite, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
+      ": volle Breite, Fassadenöffnung, Geschosskopie, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
   } finally { await ctx.close(); }
 }
 

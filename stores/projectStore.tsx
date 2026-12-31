@@ -11,7 +11,7 @@ import {
 } from "react";
 import { distance, entitiesBounds, entityCenter, makeId, transformEntityAround, translateEntity } from "@/core/cad/geometry";
 import { mirrorEntity, offsetEntity, polarTransformEntity, trimOrExtendLine, type LineEditMode, type MirrorAxis } from "@/core/cad/modify";
-import { isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
+import { facadeIssue, isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
 import { syncFacadePanels } from "@/core/cad/facadePanels";
 import { designStudy, type Study } from "@/core/cad/designStudies";
 import { editFootprint, footprintArea } from "@/core/cad/massing";
@@ -44,6 +44,7 @@ type CommandRecord = {
 };
 
 type InternalState = {
+  openingError?: string;
   project: ProjectState;
   undo: CommandRecord[];
   redo: CommandRecord[];
@@ -59,6 +60,8 @@ export type NewProjectOptions = {
 };
 
 type Store = ProjectState & {
+  openingError?: string;
+  clearOpeningError: () => void;
   isHydrated: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -279,6 +282,17 @@ function editableSelection(project: ProjectState) {
     .filter((entity): entity is CadEntity => Boolean(entity && !entity.locked && !project.layers.find(layer => layer.id === entity.layerId)?.locked));
 }
 
+function withHostedOpenings(source: CadEntity[], all: CadEntity[]) {
+  const ids=new Set(source.map(e=>e.id));
+  return [...source,...all.filter(e=>isHostedOpening(e) && !ids.has(e.id) && ids.has(String(e.metadata?.hostWallId)))];
+}
+
+function copyBimLinks(item: BimProperties, entityId:string, ids:Map<string,string>): BimProperties {
+  const custom={...item.custom};
+  if(typeof custom.hostWallId==="string") custom.hostWallId=ids.get(custom.hostWallId) ?? custom.hostWallId;
+  return {...item,entityId,custom};
+}
+
 function cloneSelectionBatch(
   source: CadEntity[],
   bim: BimProperties[],
@@ -304,6 +318,7 @@ function cloneSelectionBatch(
       if (!instanceMap.has(oldInstanceId)) instanceMap.set(oldInstanceId, makeId("instance"));
       metadata.blockInstanceId = instanceMap.get(oldInstanceId)!;
     }
+    if(typeof metadata.hostWallId==="string") metadata.hostWallId=idMap.get(metadata.hostWallId) ?? metadata.hostWallId;
     const startId = typeof metadata.connectionStartId === "string" ? metadata.connectionStartId : undefined;
     const endId = typeof metadata.connectionEndId === "string" ? metadata.connectionEndId : undefined;
     if (startId && endId && idMap.has(startId) && idMap.has(endId)) {
@@ -325,7 +340,7 @@ function cloneSelectionBatch(
   });
   const bimCopies = bim.flatMap(item => {
     const entityId = idMap.get(item.entityId);
-    return entityId ? [{ ...item, entityId, custom: { ...item.custom } }] : [];
+    return entityId ? [copyBimLinks(item,entityId,idMap)] : [];
   });
   return { entities, bim: bimCopies };
 }
@@ -449,6 +464,10 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
   const commit = useCallback((label: string, producer: (project: ProjectState) => ProjectState) => {
     setInternal(current => {
       const next = producer(current.project);
+      if (next.entities !== current.project.entities) {
+        const openingError = facadeIssue(next.entities);
+        if (openingError && !facadeIssue(current.project.entities)) return {...current,openingError};
+      }
       const entry: HistoryEntry = { id: makeId("history"), label, timestamp: Date.now() };
       return {
         project: next,
@@ -463,6 +482,8 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
     const project = internal.project;
     return {
       ...project,
+      openingError:internal.openingError,
+      clearOpeningError:()=>setInternal(current=>({...current,openingError:undefined})),
       isHydrated,
       canUndo: internal.undo.length > 0,
       canRedo: internal.redo.length > 0,
@@ -560,19 +581,19 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         const [base] = editableSelection(project);
         if (!base?.metadata?.massing || project.selectedIds.length !== 1 || (base.elevationOffset ?? 0) + base.height > 200) return;
         commit("Geschoss kopiert", current => {
-          const copies = cloneSelectionBatch([base], current.bim, entity => ({
-            ...entity, elevationOffset: (entity.elevationOffset ?? 0) + entity.height,
+          const copies = cloneSelectionBatch(withHostedOpenings([base],current.entities), current.bim, entity => ({
+            ...entity, elevationOffset: (entity.elevationOffset ?? 0) + base.height,
             points: entity.points.map(p => ({ ...p })), position: { ...entity.position }
           }), "Obergeschoss");
           const lower = current.entities.map(e => e.id !== base.id ? e : {
             ...e, metadata: { ...e.metadata, massingRoof: false }
           });
-          return { ...current, entities: [...lower, ...copies.entities], bim: [...current.bim, ...copies.bim],
-            selectedIds: copies.entities.map(e => e.id), activeTool: "select", viewMode: "3d" };
+          return { ...current, entities: syncHostedOpenings([...lower, ...copies.entities]), bim: [...current.bim, ...copies.bim],
+            selectedIds: [copies.entities[0].id], activeTool: "select", viewMode: "3d" };
         });
       },
       duplicateSelected: () => {
-        const selected = editableSelection(project);
+        const selected = withHostedOpenings(editableSelection(project),project.entities);
         if (selected.length === 0) return;
         commit("Auswahl dupliziert", current => {
           const idMap = new Map(selected.map(entity => [entity.id, makeId(entity.kind)]));
@@ -604,13 +625,13 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
           });
           const duplicateBim = current.bim.flatMap(item => {
             const entityId = idMap.get(item.entityId);
-            return entityId ? [{ ...item, entityId, custom: { ...item.custom } }] : [];
+            return entityId ? [copyBimLinks(item,entityId,idMap)] : [];
           });
           return {
             ...current,
             entities: refreshDynamicConnections([...current.entities, ...duplicates]),
             bim: [...current.bim, ...duplicateBim],
-            selectedIds: duplicates.map(entity => entity.id)
+            selectedIds: current.selectedIds.flatMap(id=>idMap.has(id)?[idMap.get(id)!]:[])
           };
         });
       },

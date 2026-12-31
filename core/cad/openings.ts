@@ -1,3 +1,4 @@
+import { slabDepth } from "./massing";
 import { distance, makeId } from "@/core/cad/geometry";
 import type { CadEntity, Id, Vec2 } from "@/types/domain";
 
@@ -22,11 +23,20 @@ export function isHostedOpening(entity: CadEntity) {
   return isArchitectureOpening(entity) && typeof entity.metadata?.hostWallId === "string";
 }
 
+export function isFacadeHost(wall: CadEntity) {
+  return wall.kind === "building" && wall.shape === "polygon" && wall.metadata?.massing === true;
+}
+
+export function segmentCount(wall: CadEntity) {
+  return isFacadeHost(wall) ? wall.points.length : Math.max(0,wall.points.length - 1);
+}
+
 export function wallSegment(wall: CadEntity, segmentIndex: number) {
-  if ((wall.shape !== "line" && wall.shape !== "polyline") || wall.points.length < 2) return null;
-  const safeIndex = Math.min(wall.points.length - 2, Math.max(0, Math.round(segmentIndex)));
+  if ((!isFacadeHost(wall) && wall.shape !== "line" && wall.shape !== "polyline") ||
+      wall.points.length < 2 || !Number.isFinite(segmentIndex)) return null;
+  const safeIndex = Math.min(segmentCount(wall)-1, Math.max(0, Math.round(segmentIndex)));
   const start = wall.points[safeIndex];
-  const end = wall.points[safeIndex + 1];
+  const end = wall.points[(safeIndex + 1) % wall.points.length];
   const length = distance(start, end);
   if (length < .001) return null;
   return { start, end, length, index: safeIndex };
@@ -35,7 +45,7 @@ export function wallSegment(wall: CadEntity, segmentIndex: number) {
 export function longestWallSegmentIndex(wall: CadEntity) {
   let bestIndex = 0;
   let bestLength = 0;
-  for (let index = 0; index < wall.points.length - 1; index += 1) {
+  for (let index = 0; index < segmentCount(wall); index += 1) {
     const length = distance(wall.points[index], wall.points[index + 1]);
     if (length > bestLength) {
       bestIndex = index;
@@ -46,7 +56,7 @@ export function longestWallSegmentIndex(wall: CadEntity) {
 }
 
 function clampRatio(ratio: number, openingWidth: number, segmentLength: number) {
-  const edge = Math.min(.45, Math.max(.02, openingWidth / Math.max(.01, segmentLength) / 2 + .01));
+  const edge = Math.min(.5, (openingWidth / 2 + .05) / Math.max(.01,segmentLength));
   return Math.min(1 - edge, Math.max(edge, Number.isFinite(ratio) ? ratio : .5));
 }
 
@@ -57,6 +67,20 @@ function pointAtRatio(start: Vec2, end: Vec2, ratio: number): Vec2 {
   };
 }
 
+export function openingDatum(host: CadEntity) {
+  return (host.elevationOffset ?? 0) + (isFacadeHost(host) ? slabDepth(host) : 0);
+}
+
+export function openingClearance(host: CadEntity) {
+  if (!isFacadeHost(host)) return host.height;
+  const flat = host.metadata?.massingRoof !== false && !["gable","shed"].includes(String(host.metadata?.massingRoofStyle));
+  return host.height - slabDepth(host) * (flat ? 2 : 1);
+}
+
+function wallDepth(host: CadEntity) {
+  return isFacadeHost(host) ? .2 : Math.max(.06,host.strokeWidth ?? host.width);
+}
+
 export function createHostedOpeningEntity(template: HostedOpeningTemplate, wall: CadEntity, requestedRatio = .5, requestedSegmentIndex?: number): CadEntity | null {
   const segmentIndex = requestedSegmentIndex ?? longestWallSegmentIndex(wall);
   const segment = wallSegment(wall, segmentIndex);
@@ -64,7 +88,7 @@ export function createHostedOpeningEntity(template: HostedOpeningTemplate, wall:
   const ratio = clampRatio(requestedRatio, template.width, segment.length);
   const position = pointAtRatio(segment.start, segment.end, ratio);
   const sillHeight = Math.max(0, template.sillHeight ?? 0);
-  const wallThickness = Math.max(.06, wall.strokeWidth ?? wall.width);
+  const wallThickness = wallDepth(wall);
   const angle = Math.atan2(segment.end.y - segment.start.y, segment.end.x - segment.start.x) * 180 / Math.PI;
   return {
     id: makeId(template.objectType),
@@ -78,7 +102,7 @@ export function createHostedOpeningEntity(template: HostedOpeningTemplate, wall:
     height: template.height,
     rotation: angle,
     layerId: wall.layerId,
-    elevationOffset: (wall.elevationOffset ?? 0) + sillHeight,
+    elevationOffset: openingDatum(wall) + sillHeight,
     materialId: template.materialId,
     fillColor: template.color,
     strokeColor: "#51212d",
@@ -120,12 +144,44 @@ export function syncHostedOpenings(entities: CadEntity[]) {
       ...entity,
       position,
       rotation,
-      depth: Math.max(.06, wall.strokeWidth ?? wall.width) + .04,
+      depth: wallDepth(wall) + .04,
       layerId: wall.layerId,
-      elevationOffset: (wall.elevationOffset ?? 0) + sillHeight,
+      elevationOffset: openingDatum(wall) + sillHeight,
       metadata: { ...(entity.metadata ?? {}), hostSegmentIndex: segment.index, hostOffsetRatio: ratio, sillHeight }
     };
   });
+}
+
+// Validate a whole affected face, so resizing the host and dragging an
+// individual opening both use the same clearances. Old projects stay loadable.
+export function facadeIssue(entities: CadEntity[]): string | null {
+  const bodies = new Map(entities.filter(isFacadeHost).map(e => [e.id,e]));
+  if (!bodies.size) return null;
+  const intervals = new Map<string, {from:number;to:number}[]>();
+  for (const e of entities) {
+    if (!isHostedOpening(e)) continue;
+    const host = bodies.get(String(e.metadata?.hostWallId));
+    if (!host) continue;
+    const index = Number(e.metadata?.hostSegmentIndex);
+    const segment = wallSegment(host,index);
+    const sill = Number(e.metadata?.sillHeight ?? 0);
+    const ratio = Number(e.metadata?.hostOffsetRatio);
+    if (!segment || segment.index!==index || ![e.width,e.height,sill,ratio].every(Number.isFinite) ||
+        e.width<=0 || e.height<=0 || sill<0 || e.height+sill>openingClearance(host)-.05+1e-6)
+      return "Die Öffnung passt nicht zwischen Boden und Decke.";
+    const from = ratio*segment.length - e.width/2, to = from+e.width;
+    if (from<.05-1e-6 || to>segment.length-.05+1e-6) return "Die Öffnung passt nicht auf diesen Fassadenabschnitt.";
+    const key = host.id+":"+index;
+    const entries = intervals.get(key) ?? [];
+    entries.push({from,to});
+    intervals.set(key,entries);
+  }
+  for(const rows of intervals.values()) {
+    rows.sort((a,b)=>a.from-b.from);
+    if (rows.some((row,i)=>i>0 && row.from < rows[i-1].to+.05-1e-6))
+      return "Öffnungen brauchen mindestens 5 cm Abstand. Position oder Breite ändern.";
+  }
+  return null;
 }
 
 export function moveHostedOpening(entity: CadEntity, delta: Vec2, entities: CadEntity[]) {
