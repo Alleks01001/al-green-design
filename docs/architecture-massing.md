@@ -15,6 +15,7 @@
 4. Eine Öffnung muss auf ein einzelnes gerades Segment passen. Zwischen Öffnungen und zum Rand hält der Editor 5 cm frei (Zeichenregel, kein bautechnischer Nachweis). Auf kurzen Kurvenabschnitten sind breite Öffnungen daher nicht möglich.
 5. „Geschoss kopieren“ und „Duplizieren“ übernehmen die eingesetzten Öffnungen mit eigenen IDs. Automatisch erzeugte Fassadenraster sind dagegen Teil des Flächenstils.
 6. Für eine Fensterreihe das einzelne Fenster auswählen und oben „Duplizieren“ drücken. Die Kopie sucht auf derselben Wand einen freien Platz mit möglichst 30 cm Zwischenraum. Ist der Abschnitt voll, bleibt der Entwurf unverändert.
+7. Bei Drehflügeltüren „Anschlag“ und „Öffnung (°)“ oben ändern. 0° schließt die Tür, 90° öffnet sie im rechten Winkel. „Öffnungsrichtung umkehren“ wechselt die Wandseite. Grundriss und 3D verwenden denselben Drehpunkt. Keine Prüfung des Schwenkbereichs auf Möbel oder andere Hindernisse.
 
 ## Etagen und Einrichtung
 

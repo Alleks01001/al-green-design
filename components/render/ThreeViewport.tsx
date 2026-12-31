@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { useProjectStore } from "@/stores/projectStore";
 import { elevationAt } from "@/engines/terrain/terrainEngine";
-import { hostedOpeningsForSegment } from "@/core/cad/openings";
+import { doorSwing, hostedOpeningsForSegment } from "@/core/cad/openings";
 import { addDetailedObject } from "./detailedObjects";
 import { surfaceMaps } from "./detailedBuildings";
 import { addDetailedPlant } from "./detailedPlants";
@@ -210,7 +210,8 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
   };
 
   if (architectureOpening) {
-    const frameWidth = Math.min(.09, Math.max(.045, entity.width * .055));
+    const swing = doorSwing(entity);
+    const frameWidth = swing.frame;
     const frameDepth = Math.max(.05, entity.depth * .82);
     const glass = new THREE.MeshStandardMaterial({ color: "#89b8c8", roughness: .14, metalness: .02, transparent: true, opacity: .42 });
     const frame = selected ? createEntityMaterial(entity, "#d9a05e") : dark;
@@ -218,6 +219,7 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
     box(frameWidth, entity.height, frameDepth, entity.width / 2 - frameWidth / 2, entity.height / 2, 0, frame);
     box(entity.width, frameWidth, frameDepth, 0, entity.height - frameWidth / 2, 0, frame);
     if (objectType === "window") {
+      box(entity.width, frameWidth, frameDepth, 0, frameWidth / 2, 0, frame);
       box(entity.width - frameWidth * 2.2, entity.height - frameWidth * 2.2, .028, 0, entity.height / 2, 0, glass);
       box(frameWidth, entity.height - frameWidth * 2, .05, 0, entity.height / 2, 0, frame);
     } else if (objectType === "sliding-door") {
@@ -225,10 +227,25 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
       box(entity.width * .52, entity.height - frameWidth * 2.2, .035, entity.width * .22, entity.height / 2, .025, glass);
       box(frameWidth, entity.height - frameWidth * 2, .06, 0, entity.height / 2, 0, frame);
     } else if (objectType === "door") {
-      box(entity.width - frameWidth * 2.3, entity.height - frameWidth * 1.5, .055, 0, (entity.height - frameWidth * 1.5) / 2, .035, material);
-      const handle = new THREE.Mesh(new THREE.SphereGeometry(.035, 12, 9), new THREE.MeshStandardMaterial({ color: "#b89b62", metalness: .8, roughness: .25 }));
-      handle.position.set(entity.metadata?.hingeSide === "right" ? -entity.width * .3 : entity.width * .3, entity.height * .48, .08);
-      root.add(handle);
+      const pivot = new THREE.Group();
+      pivot.name = "door-hinge";
+      pivot.position.set(swing.x, 0, swing.z);
+      pivot.rotation.y = -swing.radians;
+      root.add(pivot);
+      const height = entity.height - frameWidth - .015;
+      const center = swing.hand * swing.span / 2;
+      const panel = box(swing.span, height, .045, center, .01 + height / 2, 0, material);
+      panel.name = "door-leaf";
+      pivot.add(panel);
+      const hardware = new THREE.MeshStandardMaterial({ color: "#ad9d80", metalness: .72, roughness: .3 });
+      const handleX = swing.hand * (swing.span - Math.min(.085, swing.span * .28));
+      const handleY = Math.min(1.05, height * .54);
+      pivot.add(box(.032, .032, .132, handleX, handleY, 0, hardware));
+      for (const sign of [-1,1]) {
+        const handle = box(Math.min(.14, swing.span * .45), .032, .032, handleX - swing.hand * Math.min(.05, swing.span * .13), handleY, sign * .066, hardware);
+        handle.name = "door-handle";
+        pivot.add(handle);
+      }
     } else if (objectType === "gate") {
       for (let index = -4; index <= 4; index += 1) box(.035, entity.height * .92, .035, index * entity.width / 9, entity.height * .46, 0, material);
       for (const py of [entity.height * .25, entity.height * .7]) box(entity.width - frameWidth * 2, .05, .05, 0, py, 0, material);

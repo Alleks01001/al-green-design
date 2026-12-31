@@ -110,6 +110,24 @@ async function exercise(browser, url, touch) {
     await use("↶ Rückgängig");
     await use("↶ Rückgängig");
     assert.equal((await model()).entities.some(e=>e.id===exteriorWindow.id),false);
+    await toolbar.getByLabel("Öffnung in Fassadenmitte").selectOption("obj-door-entry");
+    const door=(await model()).entities.at(-1);
+    assert.equal(door.metadata.hostWallId,building.id);
+    await toolbar.getByLabel("Türanschlag").selectOption("right");
+    const openingAngle=toolbar.getByLabel("Öffnung (°)",{exact:true});
+    await openingAngle.fill("60");
+    await openingAngle.blur();
+    await use("Öffnungsrichtung umkehren");
+    const swing=(await model()).entities.at(-1).metadata;
+    assert.deepEqual([swing.hingeSide,swing.openAngle,swing.reverseSwing],["right",60,true]);
+    await use("2D");
+    const doorPlan=page.locator('svg[data-algreen-cad-canvas="true"] g.architectureOpening2d g[data-open-angle="60"]');
+    await doorPlan.waitFor({state:"visible"});
+    assert.match(await doorPlan.locator("path").getAttribute("d"),/ 0 0 1 /);
+    await use("3D");
+    for(let i=0;i<4;i++) await use("↶ Rückgängig");
+    assert.equal((await model()).entities.some(e=>e.id===door.id),false);
+    await use("Draufsicht");
     await use("Geschoss kopieren");
     const levels = await bodies();
     assert.equal(levels.length, 2);
@@ -214,7 +232,7 @@ async function exercise(browser, url, touch) {
     assert.deepEqual((await model()).entities, saved, "A reload must preserve the project");
     assert.deepEqual(errors, []);
     console.log("Chrome/WebGL " + viewport.width + "×" + viewport.height + (touch ? " Touch" : " Maus") +
-      ": volle Breite, Fassadenöffnung, Geschosskopie, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
+      ": volle Breite, Fensterkopie, Türanschlag 2D/3D, Geschosskopie, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
   } finally { await ctx.close(); }
 }
 

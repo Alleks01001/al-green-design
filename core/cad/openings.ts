@@ -23,6 +23,21 @@ export function isHostedOpening(entity: CadEntity) {
   return isArchitectureOpening(entity) && typeof entity.metadata?.hostWallId === "string";
 }
 
+// Local x runs along the wall. Local y in the plan is z in the 3D model.
+export function doorSwing(entity: CadEntity) {
+  const raw = Number(entity.metadata?.openAngle ?? 90);
+  const angle = Number.isFinite(raw) ? Math.min(120, Math.max(0, raw)) : 90;
+  const frame = Math.min(.09, Math.max(.045, entity.width * .055), entity.width * .22, entity.height * .22);
+  const hand = entity.metadata?.hingeSide === "right" ? -1 : 1;
+  const side = entity.metadata?.reverseSwing === true ? -1 : 1;
+  const span = Math.max(.03, entity.width - 2 * frame - .01);
+  const x = -hand * span / 2;
+  const z = side * Math.max(.025, entity.depth * .41);
+  const radians = hand * side * angle * Math.PI / 180;
+  return { frame, hand, side, span, x, z, angle, radians,
+    endX:x + hand * span * Math.cos(radians), endZ:z + hand * span * Math.sin(radians) };
+}
+
 export function isFacadeHost(wall: CadEntity) {
   return wall.kind === "building" && wall.shape === "polygon" && wall.metadata?.massing === true;
 }

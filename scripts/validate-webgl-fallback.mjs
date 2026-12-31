@@ -292,6 +292,24 @@ try {
     assert.equal(picked,1,"Mouse picks adjacent facade");
     act(()=>tree.update(React.createElement(ThreeViewport,{activeFace:1})));
     assert.ok(activeScene.getObjectByName("active-facade"));
+    const {doorSwing}=require("@/core/cad/openings");
+    const testDoor=require("@/core/cad/catalogPlacement").createCatalogPlacement(
+      {kind:"object",id:"obj-door-entry",name:"Tür"},{x:2,y:0},square).entity;
+    for (const hingeSide of ["left","right"]) for (const reverseSwing of [true,false]) for (const openAngle of [0,45,90,120]) {
+      const door={...testDoor,metadata:{...testDoor.metadata,hingeSide,reverseSwing,openAngle}};
+      store.entities=[square,door];
+      act(()=>tree.update(view()));
+      const hinge=activeScene.getObjectByName("door-hinge");
+      const leaf=hinge.getObjectByName("door-leaf");
+      assert.equal(hinge.children.filter(o=>o.name==="door-handle").length,2);
+      const plan=doorSwing(door), sign=hingeSide==="right"?-1:1;
+      const end=hinge.localToWorld(new THREE.Vector3(sign*leaf.geometry.parameters.width,0,0));
+      const local=hinge.parent.worldToLocal(end);
+      assert.ok(Math.abs(local.x-plan.endX)<1e-6 && Math.abs(local.z-plan.endZ)<1e-6);
+      assert.equal(Math.sign(hinge.position.x),-sign);
+      assert.equal(Math.sign(local.z),reverseSwing?-1:1);
+      if(openAngle===90) assert.ok(Math.abs(local.x-hinge.position.x)<1e-6);
+    }
     act(()=>tree.unmount());tree=undefined;
     // Landing on an exposed slab uses that slab's height, not the site below.
     store.activeTool="catalog-place";

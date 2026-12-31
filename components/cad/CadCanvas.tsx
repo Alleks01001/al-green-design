@@ -4,6 +4,7 @@ import { onStorey, storeyEntities, type StoreyCut } from "@/core/cad/massing";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
 import { boundsIntersect, distance, entityBounds, entityCenter, makeId, polylineLength, roundMetric, translateEntity } from "@/core/cad/geometry";
+import { doorSwing } from "@/core/cad/openings";
 import { formatDimensionValue, resolveDimensionGeometry } from "@/core/cad/dimensions";
 import { snapPoint, type SnapResult } from "@/core/cad/snap";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
@@ -741,11 +742,9 @@ export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPla
       const width = entity.width * BASE_SCALE;
       const depth = Math.max(.12, entity.depth) * BASE_SCALE;
       const objectType = String(entity.metadata?.objectType ?? "opening");
-      const hingeRight = entity.metadata?.hingeSide === "right";
-      const openAngle = Math.min(120, Math.max(0, Number(entity.metadata?.openAngle ?? 90)));
-      const angleRadians = openAngle * Math.PI / 180;
-      const doorEndX = -width / 2 + Math.cos(angleRadians) * width;
-      const doorEndY = Math.sin(angleRadians) * width;
+      const swing = doorSwing(entity);
+      const { angle: openAngle } = swing;
+      const leaf = swing.span * BASE_SCALE;
       return (
         <g
           key={entity.id}
@@ -772,9 +771,9 @@ export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPla
             </>
           )}
           {objectType === "door" && (
-            <g transform={hingeRight ? "scale(-1 1)" : undefined}>
-              <line x1={-width / 2} y1={0} x2={doorEndX} y2={doorEndY} stroke="#6d3c2d" strokeWidth={3 / zoom} />
-              {openAngle > 0 && <path d={`M ${width / 2} 0 A ${width} ${width} 0 0 1 ${doorEndX} ${doorEndY}`} fill="none" stroke="#a47b68" strokeWidth={1.2 / zoom} strokeDasharray={`${5 / zoom} ${4 / zoom}`} />}
+            <g data-open-angle={openAngle}>
+              <line x1={swing.x*BASE_SCALE} y1={swing.z*BASE_SCALE} x2={swing.endX*BASE_SCALE} y2={swing.endZ*BASE_SCALE} stroke="#6d3c2d" strokeWidth={3 / zoom} />
+              {openAngle > 0 && <path d={`M ${-swing.x*BASE_SCALE} ${swing.z*BASE_SCALE} A ${leaf} ${leaf} 0 0 ${swing.radians>0?1:0} ${swing.endX*BASE_SCALE} ${swing.endZ*BASE_SCALE}`} fill="none" stroke="#a47b68" strokeWidth={1.2 / zoom} strokeDasharray={`${5 / zoom} ${4 / zoom}`} />}
             </g>
           )}
           {objectType === "gate" && (

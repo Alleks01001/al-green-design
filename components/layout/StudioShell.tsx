@@ -17,7 +17,7 @@ import { StudioCatalog } from "@/components/library/StudioCatalog";
 import { createCatalogPlacement, createLinearCatalogPlacement, type CatalogSelection, type LinearCatalogSelection } from "@/core/cad/catalogPlacement";
 import { LinePurposeSelect } from "@/components/cad/LinePurposeSelect";
 import { FacadeTools } from "@/components/architecture/FacadeTools";
-import { isHostedOpening, wallSegment } from "@/core/cad/openings";
+import { doorSwing, isHostedOpening, wallSegment } from "@/core/cad/openings";
 import { placeFacadePanel, type FacadePanelSettings } from "@/core/cad/facadePanels";
 import { storeys, storeyEntities, onStorey, createMassing, footprintArea, curvedFootprint, massingControls, withMassingControls, type MassingSettings } from "@/core/cad/massing";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
@@ -630,6 +630,14 @@ export function StudioShell() {
           <div className="massingSelection" aria-label="Öffnung bearbeiten">
             <button type="button" onClick={()=>{chooseTool("select");setSelectedIds([host.id]);pickFace(segment.index);}}>Zur Wand</button>
             <strong>{opening.name}</strong>
+            {opening.metadata?.objectType==="door" && <>
+              <label>Anschlag<select aria-label="Türanschlag" value={opening.metadata.hingeSide==="right"?"right":"left"}
+                onChange={e=>store.updateEntity(opening.id,{metadata:{...opening.metadata,hingeSide:e.target.value}},"Türanschlag geändert")}>
+                <option value="left">Links</option><option value="right">Rechts</option>
+              </select></label>
+              <Metric name="Öffnung (°)" min={0} max={120} value={doorSwing(opening).angle} onCommit={openAngle=>store.updateEntity(opening.id,{metadata:{...opening.metadata,openAngle}},"Türwinkel geändert")}/>
+              <button type="button" aria-pressed={opening.metadata.reverseSwing===true} onClick={()=>store.updateEntity(opening.id,{metadata:{...opening.metadata,reverseSwing:opening.metadata?.reverseSwing!==true}},"Öffnungsrichtung geändert")}>Öffnungsrichtung umkehren</button>
+            </>}
             <Metric name="Mitte ab Start (m)" min={0} max={segment.length} value={Number(opening.metadata?.hostOffsetRatio??.5)*segment.length} onCommit={n=>store.updateEntity(opening.id,{metadata:{...opening.metadata,hostOffsetRatio:n/segment.length}},"Öffnung verschoben")}/>
             <Metric name="Breite (m)" min={.15} max={segment.length-.1} value={opening.width} onCommit={width=>store.updateEntity(opening.id,{width},"Öffnungsbreite")}/>
             <Metric name="Höhe (m)" min={.15} max={host.height} value={opening.height} onCommit={height=>store.updateEntity(opening.id,{height},"Öffnungshöhe")}/>
