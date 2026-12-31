@@ -11,7 +11,7 @@ import {
 } from "react";
 import { distance, entitiesBounds, entityCenter, makeId, transformEntityAround, translateEntity } from "@/core/cad/geometry";
 import { mirrorEntity, offsetEntity, polarTransformEntity, trimOrExtendLine, type LineEditMode, type MirrorAxis } from "@/core/cad/modify";
-import { facadeIssue, isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
+import { facadeIssue, freeOpeningRatio, isHostedOpening, moveHostedOpening, syncHostedOpenings } from "@/core/cad/openings";
 import { syncFacadePanels } from "@/core/cad/facadePanels";
 import { designStudy, type Study } from "@/core/cad/designStudies";
 import { editFootprint, footprintArea } from "@/core/cad/massing";
@@ -461,9 +461,10 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
     setInternal(current => ({ ...current, project: producer(current.project) }));
   }, []);
 
-  const commit = useCallback((label: string, producer: (project: ProjectState) => ProjectState) => {
+  const commit = useCallback((label: string, producer: (project: ProjectState) => ProjectState | string) => {
     setInternal(current => {
       const next = producer(current.project);
+      if (typeof next === "string") return {...current, openingError:next};
       if (next.entities !== current.project.entities) {
         const openingError = facadeIssue(next.entities);
         if (openingError && !facadeIssue(current.project.entities)) return {...current,openingError};
@@ -599,6 +600,7 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
           const idMap = new Map(selected.map(entity => [entity.id, makeId(entity.kind)]));
           const groupMap = new Map<string, string>();
           const instanceMap = new Map<string, string>();
+          const reserved: CadEntity[] = [];
           const duplicates = selected.map(entity => {
             const copy = translateEntity(entity, { x: 0.5, y: 0.5 });
             const metadata = { ...(copy.metadata ?? {}) };
@@ -618,18 +620,24 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
             if (oldEndId && idMap.has(oldEndId)) metadata.connectionEndId = idMap.get(oldEndId)!;
             const oldHostWallId = typeof metadata.hostWallId === "string" ? metadata.hostWallId : undefined;
             if (oldHostWallId && idMap.has(oldHostWallId)) metadata.hostWallId = idMap.get(oldHostWallId)!;
-            if (metadata.architectureOpening === true && !idMap.has(oldHostWallId ?? "")) {
-              metadata.hostOffsetRatio = Math.min(.95, Number(metadata.hostOffsetRatio ?? .5) + .1);
+            if (isHostedOpening(entity) && oldHostWallId && !idMap.has(oldHostWallId)) {
+              const wall = current.entities.find(e=>e.id===oldHostWallId);
+              const ratio = wall && freeOpeningRatio(entity,wall,[...current.entities,...reserved]);
+              if (ratio == null) return null;
+              metadata.hostOffsetRatio = ratio;
+              reserved.push({...copy, metadata});
             }
             return { ...copy, id: idMap.get(entity.id)!, name: `${entity.name} Kopie`, metadata, locked: false };
           });
+          const placed = duplicates.filter(e => e !== null);
+          if (placed.length !== selected.length) return "Keine Kopie erstellt: Auf diesem Wandabschnitt ist nicht genug Platz.";
           const duplicateBim = current.bim.flatMap(item => {
             const entityId = idMap.get(item.entityId);
             return entityId ? [copyBimLinks(item,entityId,idMap)] : [];
           });
           return {
             ...current,
-            entities: refreshDynamicConnections([...current.entities, ...duplicates]),
+            entities: refreshDynamicConnections([...current.entities, ...placed]),
             bim: [...current.bim, ...duplicateBim],
             selectedIds: current.selectedIds.flatMap(id=>idMap.has(id)?[idMap.get(id)!]:[])
           };

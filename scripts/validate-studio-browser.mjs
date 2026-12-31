@@ -91,6 +91,14 @@ async function exercise(browser, url, touch) {
     const openingWidth=toolbar.locator('[aria-label="Öffnung bearbeiten"]').getByLabel("Breite (m)",{exact:true});
     await openingWidth.fill("1.45");
     await openingWidth.blur();
+    await use("Duplizieren");
+    const neighbor=(await model()).entities.at(-1);
+    assert.notEqual(neighbor.id,exteriorWindow.id);
+    assert.equal(neighbor.metadata.hostWallId,building.id);
+    assert.equal(neighbor.metadata.hostSegmentIndex,3);
+    assert.equal(neighbor.width,1.45);
+    assert.ok(Math.hypot(neighbor.position.x-exteriorWindow.position.x,neighbor.position.y-exteriorWindow.position.y)>=1.5-1e-6);
+    await use("↶ Rückgängig");
     await use("Zur Wand");
     assert.equal(await chooseFace.inputValue(),"3");
     assert.equal((await model()).entities.at(-1).width,1.45);

@@ -46,7 +46,7 @@ export function longestWallSegmentIndex(wall: CadEntity) {
   let bestIndex = 0;
   let bestLength = 0;
   for (let index = 0; index < segmentCount(wall); index += 1) {
-    const length = distance(wall.points[index], wall.points[index + 1]);
+    const length = wallSegment(wall, index)?.length ?? 0;
     if (length > bestLength) {
       bestIndex = index;
       bestLength = length;
@@ -200,6 +200,40 @@ export function moveHostedOpening(entity: CadEntity, delta: Vec2, entities: CadE
     ...entity,
     metadata: { ...(entity.metadata ?? {}), hostOffsetRatio: ratio }
   };
+}
+
+// Reserve the nearest free span on this face. Hidden openings occupy space too.
+export function freeOpeningRatio(source: CadEntity, host: CadEntity, entities: CadEntity[]) {
+  const index = Number(source.metadata?.hostSegmentIndex ?? 0);
+  const segment = wallSegment(host, index);
+  if (!segment || segment.index !== index) return null;
+  const length = segment.length;
+  const center = Number(source.metadata?.hostOffsetRatio ?? .5) * length;
+  const margin = source.width / 2 + .05;
+  const spans = entities.filter(e => isHostedOpening(e) && e.metadata?.hostWallId === host.id &&
+    Number(e.metadata?.hostSegmentIndex ?? 0) === index).map(e => {
+    const at = Number(e.metadata?.hostOffsetRatio ?? .5) * length;
+    return {start: at - e.width / 2, end: at + e.width / 2};
+  }).sort((a,b) => a.start - b.start);
+  let left = margin;
+  let best: number | null = null;
+  let score = Infinity;
+  for (const span of [...spans, {start:length, end:length}]) {
+    const right = span.start - margin;
+    if (left <= right + 1e-8) {
+      // Prefer a 30 cm pier, but use tighter gaps if necessary.
+      const direction = left >= center ? 1 : -1;
+      const target = center + direction * (source.width + .30);
+      const candidate = Math.max(left, Math.min(right, target));
+      const cost = Math.abs(candidate - target);
+      if (cost < score - 1e-8 || (direction > 0 && cost <= score + 1e-8)) {
+        best = candidate / length;
+        score = cost;
+      }
+    }
+    left = Math.max(left, span.end + margin);
+  }
+  return best;
 }
 
 export function hostedOpeningsForSegment(entities: CadEntity[], wallId: string, segmentIndex: number) {

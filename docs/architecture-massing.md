@@ -14,6 +14,7 @@
 3. Das Fenster oder die Tür auswählen. Die Leiste zeigt den Abstand von der ersten Ecke der Seite zur Öffnungsmitte, Breite, Höhe und Brüstung ab Fußboden. „Zur Wand“ wählt den Baukörper wieder aus.
 4. Eine Öffnung muss auf ein einzelnes gerades Segment passen. Zwischen Öffnungen und zum Rand hält der Editor 5 cm frei (Zeichenregel, kein bautechnischer Nachweis). Auf kurzen Kurvenabschnitten sind breite Öffnungen daher nicht möglich.
 5. „Geschoss kopieren“ und „Duplizieren“ übernehmen die eingesetzten Öffnungen mit eigenen IDs. Automatisch erzeugte Fassadenraster sind dagegen Teil des Flächenstils.
+6. Für eine Fensterreihe das einzelne Fenster auswählen und oben „Duplizieren“ drücken. Die Kopie sucht auf derselben Wand einen freien Platz mit möglichst 30 cm Zwischenraum. Ist der Abschnitt voll, bleibt der Entwurf unverändert.
 
 ## Etagen und Einrichtung
 
