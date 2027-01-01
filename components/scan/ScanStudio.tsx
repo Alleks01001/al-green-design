@@ -117,7 +117,9 @@ export default function ScanStudio() {
       imported.push(file.name + ' · ' + (file.size / 1024 / 1024).toFixed(2) + ' MB');
       if (!file.name.toLowerCase().endsWith('.obj')) continue;
       try {
-        const bounds = parseObjBounds(await file.text());
+        const parsed = parseObjMesh(await file.text());
+        setMesh(parsed);
+        const bounds = parsed.bounds;
         const result = objBoundsToCad(bounds, file.name);
         store.addEntityWithBim(result.entity, result.bim, 'LiDAR-Scan importiert');
         store.setViewMode('3d');
