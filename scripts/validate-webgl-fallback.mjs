@@ -294,6 +294,17 @@ try {
     act(()=>{pointer("pointerdown",0,0,5.55,"touch");pointer("pointermove",1,1,5.55,"touch");pointer("pointerup",1,1,5.55,"touch")});
     assert.deepEqual(moved.ids,["upper"]);
     assert.ok(Math.abs(moved.delta.x - 1)<.01 && Math.abs(moved.delta.y - 1)<.01);
+    act(()=>tree.update(React.createElement(ThreeViewport,{cut:og,walkMode:true})));
+    const startEye=activeCamera.position.clone();
+    assert.ok(Math.abs(startEye.y-(1.5+og.floor+1.65))<1e-6);
+    act(()=>tree.root.findByProps({"aria-label":"Schritt vorwärts"}).props.onClick());
+    assert.ok(Math.abs(activeCamera.position.distanceTo(startEye)-.45)<1e-6);
+    const afterStep=activeCamera.position.clone();
+    twoFingers();
+    assert.ok(activeCamera.position.distanceTo(afterStep)>.01);
+    assert.equal(activeCamera.position.y,startEye.y);
+    act(()=>tree.root.findAllByType("button").find(b=>b.children[0]==="Startpunkt").props.onClick());
+    assert.ok(activeCamera.position.distanceTo(startEye)<1e-8);
     store.layers[0].elevation=0;
     store.terrain.baseElevation=0;
     assert.equal(previousContexts,contexts,"Tools and scene updates must reuse a single WebGL context");
@@ -386,6 +397,13 @@ try {
       const levels = storeys(saved.entities,saved.layers);
       assert.equal(levels.length,2,style + " has two editable storeys");
       const upper = storeyEntities(saved.entities,saved.layers,levels[1]);
+      if(style!=="wave"){
+        const balcony=upper.find(e=>e.metadata?.massingBalconies);
+        const sliding=upper.find(e=>e.objectDefinitionId==="obj-sliding-door");
+        assert.equal(sliding.metadata.hostWallId,balcony.id);
+        assert.equal(sliding.elevationOffset,levels[1].floor);
+        assert.equal(balcony.metadata.floorFinish,"oak");
+      }
       const desk = upper.find(e=>e.objectDefinitionId==="obj-interior-desk");
       assert.ok(Math.abs(desk.elevationOffset - levels[1].floor)<1e-6);
       if (style!=="wave") {

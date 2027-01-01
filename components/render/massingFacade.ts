@@ -4,6 +4,7 @@ import { slabDepth } from "@/core/cad/massing";
 import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { surfaceMaps } from "./detailedBuildings";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
+import { balconyPlans } from "@/core/cad/balconies";
 
 // Keep shared instancing and picking indices. Project a metre of finish onto
 // a metre of the finished panel (not the unit box), continuous across bays.
@@ -30,7 +31,7 @@ function metreFinish(material: THREE.MeshStandardMaterial) {
 
 // Each panel is built in its own local wall plane. A curved outline uses short
 // chords so that every element follows the same footprint and storey level.
-export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number, openings: CadEntity[] = [], windowGlow = 0) {
+export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number, openings: CadEntity[] = [], windowGlow = 0, sectionView = false) {
   if (!entity.metadata?.massing) return;
   let faceStyles: Record<string, string> = {};
   try { faceStyles = JSON.parse(String(entity.metadata.massingFaceStyles ?? "{}")) ?? {}; } catch { /* use default */ }
@@ -172,8 +173,58 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
     }
     }
   }
+  // Balconies belong to a facade, not to the procedural window bays. A door
+  // cut therefore never deletes the deck and picking stays linked to the face.
+  const decks: THREE.Matrix4[] = [], balusters: THREE.Matrix4[] = [], rails: THREE.Matrix4[] = [];
+  const balustradeGlass: THREE.Matrix4[] = [], canopies: THREE.Matrix4[] = [];
+  for(const {index,settings:cfg,angle,at} of balconyPlans(entity)) {
+    currentFace=index;
+    const floor=baseY+slabDepth(entity);
+    const d=cfg.depth, w=cfg.width, side=w/2-.055;
+    const piece=(batch:THREE.Matrix4[],x:number,z:number,y:number,width:number,h:number,depth:number)=>{
+      const p=at(x,z);
+      batch.push(matrix(p.x,floor+y,p.y,-angle,width,h,depth));
+    };
+    piece(decks,0,d/2,-.113,w,.22,d);
+    piece(rails,0,d+.004,-.18,w,.028,.02);
+    if (cfg.shade && !sectionView) {
+      const soffit=Math.min(2.85,entity.height-slabDepth(entity)-.15);
+      for(const sign of [-1,1]) {
+        piece(canopies,sign*side,d-.115,soffit/2,.095,soffit,.095);
+        piece(rails,sign*side,d/2,soffit,.094,.12,d);
+      }
+      piece(rails,0,d-.115,soffit,w,.12,.1);
+      const n=Math.min(96,Math.ceil(w/.175));
+      for(let i=0;i<n;i++)piece(canopies,((i+.5)/n-.5)*w,d/2,soffit+.10,.07,.08,d+.12);
+    }
+    if(cfg.rail==="open") continue;
+    const stone=cfg.rail==="stone", glazed=cfg.rail==="glass";
+    const railBatch=stone?balusters:rails;
+    // Three runs return to the wall; glass has discrete joints and the
+    // classical option uses profiled piers and a continuous cap.
+    for(const run of [0,-1,1]) {
+      const length=run===0?w-.11:d-.17;
+      const place=(batch:THREE.Matrix4[],t:number,y:number,width:number,h:number,depth:number)=>{
+        if(run===0)piece(batch,t,d-.055,y,width,h,depth);
+        else piece(batch,run*side,(d+.06)/2+t,y,depth,h,width);
+      };
+      place(railBatch,0,1.05,length+.06,stone?.082:.045,stone?.165:.052);
+      place(railBatch,0,.074,length,stone?.125:.04,stone?.144:.052);
+      const n=Math.min(120,Math.ceil(length/(glazed?1.12:stone?.22:.125)));
+      for(let j=0;j<=n;j++){
+        const span=length/n, t=j*span-length/2;
+        if(glazed && j<n) place(balustradeGlass,t+span/2,.556,span-.018,.92,.017);
+        if(run!==0&&j===n) continue;
+        const thick=stone?.086:glazed?.029:(j%8===0?.04:.018);
+        place(railBatch,t,.545,thick,.95,thick);
+        if(stone) for(const y of [.23,.37,.87])place(balusters,t,y,.121,y===.37?.17:.065,.121);
+      }
+    }
+  }
   const box = new THREE.BoxGeometry(1, 1, 1);
-  const surface = finish?.category === "wood" ? "timber" : finish?.category === "stone" ? "stone" : "plaster";
+  const cladding = entity.metadata.exteriorFinish;
+  const surface = cladding==="brick" || cladding==="timber" || cladding==="stone" || cladding==="plaster"
+    ? cladding : finish?.category === "wood" ? "timber" : finish?.category === "stone" ? "stone" : "plaster";
   const wall = new THREE.MeshStandardMaterial({ color: entity.fillColor ?? finish?.color ?? "#d8d1ca", roughness: .8,
     ...surfaceMaps(surface), bumpScale: surface === "plaster" ? .004 : .013 });
   metreFinish(wall);
@@ -188,6 +239,11 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
     return new THREE.ExtrudeGeometry(shape, {depth:1,bevelEnabled:false}).translate(0,0,-.5);
   };
   for (const [name, matrices, material] of [
+    ["balcony",decks,metreFinish(new THREE.MeshStandardMaterial({color:"#d5cbb9",roughness:.74,bumpScale:.011,...(decks.length?surfaceMaps("limestone"):{})}))],
+    ["balusters",balusters,new THREE.MeshStandardMaterial({color:"#e5d5ba",roughness:.82})],
+    ["railing",rails,new THREE.MeshStandardMaterial({color:frameColor,roughness:.32,metalness:.51})],
+    ["railglass",balustradeGlass,new THREE.MeshStandardMaterial({color:"#9cc7c8",transparent:true,opacity:.32,depthWrite:false,roughness:.11,metalness:.31})],
+    ["canopy",canopies,metreFinish(new THREE.MeshStandardMaterial({color:"#bd8c62",roughness:.66,bumpScale:.009,...(canopies.length?surfaceMaps("timber"):{})}))],
     ["wall", walls, wall],
     ["frame", frames, new THREE.MeshStandardMaterial({ color: frameColor, roughness: .46, metalness: .35 })],
     ["glass", panes, glass],
@@ -207,6 +263,6 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
       mesh.setMatrixAt(i, m);
       if (name === "slat") mesh.setColorAt(i, new THREE.Color().setScalar(.8 + .17*Math.sin(i * 42.37)));
     });
-    mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = material !== glass; mesh.receiveShadow = true; group.add(mesh);
+    mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = !material.transparent; mesh.receiveShadow = true; group.add(mesh);
   }
 }

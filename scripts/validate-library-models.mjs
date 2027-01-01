@@ -32,12 +32,35 @@ const {createMassing,ellipseFootprint,curvedFootprint,footprintArea,massingContr
 const {translateEntity}=require("@/core/cad/geometry");
 const {addMassingFacade}=require("@/components/render/massingFacade");
 const {addMassingRoof}=require("@/components/render/massingRoof");
+const {editBalcony,balconyPlans,balconies}=require("@/core/cad/balconies");
+const {poolReflection}=require("@/components/render/poolReflection");
 
 const corners=[{x:0,y:0},{x:8,y:0},{x:8,y:6},{x:0,y:6}];
 const mass=createMassing(corners,{height:3,elevation:4},"layer-building");
 assert.ok(!("error" in mass));
 assert.equal(mass.bim.quantity,144);
 assert.equal(mass.entity.elevationOffset,4);
+for(const rail of ["glass","iron","stone","open"]){
+  const body={...mass.entity,metadata:editBalcony(mass.entity,2,{width:5,depth:1.75,offset:-.4,rail,shade:true})};
+  const plan=balconyPlans(body)[0];
+  assert.ok(plan.corners.slice(2).every(p=>Math.abs(p.y-7.75)<1e-8));
+  assert.ok(Math.abs(plan.at(0,0).x-4.4)<1e-8);
+  const reversed=balconyPlans({...body,points:[corners[1],corners[0],corners[3],corners[2]]})[0];
+  assert.ok(reversed.corners.slice(2).every(p=>p.y>6));
+  assert.equal(balconies({...body,metadata:editBalcony(body,2,{width:10,depth:99})})[2].width,8);
+  assert.equal(balconyPlans({...body,metadata:editBalcony(body,2,null)}).length,0);
+  for(const section of [false,true]){
+    const g=new THREE.Group();
+    addMassingFacade(g,body,4,[],0,section);
+    const mesh=g.getObjectByName("facade:balcony");
+    const bounds=new THREE.Box3().setFromObject(mesh);
+    assert.ok(Math.abs(bounds.max.y-4.247)<1e-5);
+    assert.equal(mesh.userData.facadeFaces[0],2);
+    assert.equal(Boolean(g.getObjectByName("facade:canopy")),!section);
+    assert.equal(Boolean(g.getObjectByName("facade:railglass")),rail==="glass");
+    assert.ok(g.children.every(m=>m.instanceMatrix.array.every(Number.isFinite)));
+  }
+}
 assert.ok("error" in createMassing([{x:0,y:0},{x:2,y:2},{x:0,y:2},{x:2,y:0}],{height:3,elevation:0},"layer-building"));
 assert.ok("error" in createMassing(corners,{height:NaN,elevation:0},"layer-building"));
 assert.ok(Math.abs(footprintArea(ellipseFootprint({x:0,y:0},{x:8,y:6}))-Math.PI*12)<.1);
@@ -278,6 +301,35 @@ for (const mix of ["grasses","white","purple","bare"]) {
   }
 }
 const skylights = new Set();
+{
+  const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(45,1.7,.06,300);
+  camera.position.set(1,1.65,7);
+  camera.lookAt(0,1.65,0);
+  camera.setViewOffset(510,300,0,-42,510,300);
+  const water=new THREE.Mesh(new THREE.BoxGeometry(4,.2,3),new THREE.MeshStandardMaterial());
+  water.geometry.computeBoundingBox();
+  scene.add(water);
+  const original={},renderer={
+    shadowMap:{autoUpdate:true},target:original,
+    setRenderTarget(t){this.target=t;},getRenderTarget(){return this.target;},
+    render(scene,eye){
+      assert.equal(water.visible,false);
+      assert.ok(Math.abs(eye.position.y+1.45)<1e-6);
+      const above=new THREE.Vector3(0,1,0).project(eye);
+      const below=new THREE.Vector3(0,0,0).project(eye);
+      assert.ok(above.z>-1 && above.z<1 && below.z< -1,"Only above-water geometry enters the reflection");
+      assert.ok(above.y<new THREE.Vector3(0,.15,0).project(eye).y,"Reflection must be inverted");
+    }
+  };
+  const pass=poolReflection(scene,renderer,camera,[water],128);
+  pass.render();
+  renderer.render=()=>{throw new Error("failed frame")};
+  assert.throws(()=>pass.render(),/failed frame/);
+  assert.equal(water.visible,true);
+  assert.equal(renderer.target,original);
+  assert.equal(renderer.shadowMap.autoUpdate,true);
+  pass.dispose();
+}
 for(const preset of ["daylight","overcast","golden-hour","night"]){
   const sky=studioSky(preset,new THREE.Vector3(2,1,-1));
   const {data,width,height}=sky.image;

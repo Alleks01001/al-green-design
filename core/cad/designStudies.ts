@@ -1,4 +1,5 @@
 import { createCatalogPlacement } from "./catalogPlacement";
+import { editBalcony } from "./balconies";
 import { createMassing, curvedFootprint, footprintArea, withMassingControls } from "./massing";
 import type { BimProperties, CadEntity, ProjectState } from "@/types/domain";
 
@@ -30,6 +31,7 @@ export function designStudy(base: ProjectState, style: Study): ProjectState {
     const body = curved ? withMassingControls(result.entity,corners) : result.entity;
     return add({ ...body, name, fillColor:color, metadata: { ...body.metadata, massingFacade:facade,
       massingFaceStyles:JSON.stringify(faces), massingRoofStyle:roof, massingRoofRise:1.55,
+      floorFinish:elevation>0 ? "oak" : "travertine",
       frameColor: style === "court" ? "#544435" : "#25323a" } }, result.bim);
   }
   function ground(name: string, points: XY[], type: "bed"|"terrace"|"water"|"path", height: number, color: string) {
@@ -65,9 +67,18 @@ export function designStudy(base: ProjectState, style: Study): ProjectState {
     if ("error" in opening) throw new Error(opening.error);
     add(opening.entity,opening.bim);
   }
+  function patioDoor(host:CadEntity, x:number) {
+    const door=createCatalogPlacement({kind:"object",id:"obj-sliding-door",name:"Hebeschiebetür"},
+      {x,y:host.points[2].y},host,2);
+    if("error" in door) throw new Error(door.error);
+    add(door.entity,door.bim);
+  }
   if (style === "terrace") {
-    footprint("Gartengeschoss", rect(-6,-5,11,6),0,3.35,"#d1c5b6","glazed",{0:"windows",1:"timber",3:"solid"});
-    footprint("Versetztes Obergeschoss", rect(-5,-4.8,11.2,6.6),3.35,3.05,"#f1ede4","ribbon",{1:"timber",3:"windows"});
+    const lower=footprint("Gartengeschoss", rect(-6,-5,11,6),0,3.35,"#d1c5b6","glazed",{0:"windows",1:"timber",3:"solid"});
+    const upper=footprint("Versetztes Obergeschoss", rect(-5,-4.8,11.2,6.6),3.35,3.05,"#f1ede4","ribbon",{1:"timber",3:"windows"});
+    upper.metadata=editBalcony(upper,2,{width:5.7,depth:1.75,offset:-2.3,rail:"glass",shade:true});
+    patioDoor(upper,2.9);
+    patioDoor(lower,-2.5);
     object("obj-architecture-concrete-column",5.86,1.42,0,0,[.18,.18,3.35]);
     object("obj-interior-double-bed",2.5,-2.8,3.6);
     object("obj-interior-wardrobe",.2,-4.1,3.6);
@@ -76,7 +87,9 @@ export function designStudy(base: ProjectState, style: Study): ProjectState {
   } else if (style === "court") {
     const lower = footprint("Villa · Gartensaal",rect(-5,-5.7,10,6.2),0,3.5,"#f2dfbd","classic",{2:"arcade"});
     lower.metadata = {...lower.metadata,massingRoof:false};
-    footprint("Villa · Obergeschoss",rect(-5,-5.7,10,6.2),3.5,3.1,"#f2dfbd","classic",{},"gable");
+    const upper=footprint("Villa · Obergeschoss",rect(-5,-5.7,10,6.2),3.5,3.1,"#f2dfbd","classic",{},"gable");
+    upper.metadata=editBalcony(upper,2,{width:4.7,depth:1.35,offset:-1.3,rail:"stone"});
+    patioDoor(upper,1.3);
     partition(-.55,-5.6,.4,.25,3.5,-1.8,true);
     partition(-.55,-5.6,.4,3.75,6.6,-1.1);
     object("obj-interior-double-bed",2.5,-3.65,3.75);
@@ -110,6 +123,8 @@ export function designStudy(base: ProjectState, style: Study): ProjectState {
   object("obj-exterior-patio-table",-3.6,3.1,.16);
   object("obj-exterior-patio-armchair",-2.2,3.15,.16,75);
   object("obj-sun-lounger",2,3,.16);
+  object("obj-path-light",-1.92,4.78,0);
+  object("obj-path-light",-1.92,7.44,0);
   ground("Beckenrand Nord",rect(.18,4.42,4.94,.13),"terrace",.13,"#d1c5b5");
   ground("Beckenrand Süd",rect(.18,6.70,4.94,.13),"terrace",.13,"#d1c5b5");
   ground("Beckenrand West",rect(.18,4.55,.12,2.15),"terrace",.13,"#d1c5b5");

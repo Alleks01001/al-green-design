@@ -19,6 +19,7 @@ import { LinePurposeSelect } from "@/components/cad/LinePurposeSelect";
 import { FacadeTools } from "@/components/architecture/FacadeTools";
 import { doorSwing, isHostedOpening, wallSegment } from "@/core/cad/openings";
 import { placeFacadePanel, type FacadePanelSettings } from "@/core/cad/facadePanels";
+import { balconies, balconySettings, editBalcony, type Balcony } from "@/core/cad/balconies";
 import { storeys, storeyEntities, onStorey, createMassing, footprintArea, curvedFootprint, massingControls, withMassingControls, type MassingSettings } from "@/core/cad/massing";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import { studies, type Study } from "@/core/cad/designStudies";
@@ -206,6 +207,15 @@ export function StudioShell() {
   const host = opening && store.entities.find(e=>e.id===opening.metadata?.hostWallId);
   const segment = host && wallSegment(host, Number(opening?.metadata?.hostSegmentIndex));
   const selectedMassing = selectedIds.length === 1 ? store.entities.find(e => e.id === selectedIds[0] && e.metadata?.massing === true) : undefined;
+  const activeSide = selectedMassing ? Math.min(faceIndex,selectedMassing.points.length-1) : -1;
+  const balcony = selectedMassing && balconies(selectedMassing)[activeSide];
+  const sideLength = selectedMassing ? wallSegment(selectedMassing,activeSide)?.length ?? 0 : 0;
+  const edgeRoom = balcony ? Math.max(0,(sideLength-balcony.width)/2) : 0;
+  function changeBalcony(patch: Partial<Balcony>|null) {
+    if (!selectedMassing) return;
+    patchMassing({metadata:editBalcony(selectedMassing,activeSide,patch)});
+    pickFace(activeSide);
+  }
 
   function startMassing(tool: "massing-polygon" | "massing-ellipse" | "massing-wall" | "massing-curve" | "massing-beam" | "massing-column") {
     setFacade(null); setPlacement(null); setLinePreset(null); setWorkspace(null);
@@ -648,6 +658,34 @@ export function StudioShell() {
             <option value="">Seite {Math.min(faceIndex+1,selectedMassing.points.length)} · Öffnung setzen</option>
             {OBJECT_CATALOG.filter(o=>o.hostRequired).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
           </select></label>
+          <label>Boden<select aria-label="Bodenbelag" value={String(selectedMassing.metadata?.floorFinish??"standard")}
+            onChange={e=>patchMassing({metadata:{...selectedMassing.metadata,floorFinish:e.target.value}})}>
+            <option value="standard">Wie Baukörper</option><option value="oak">Eichenparkett</option>
+            <option value="travertine">Travertin</option><option value="plaster">Estrich</option>
+          </select></label>
+          <label>Außenhaut<select aria-label="Außenhaut" value={String(selectedMassing.metadata?.exteriorFinish??"standard")}
+            onChange={e=>{
+              const finish=e.target.value;
+              const tints:Record<string,string>={brick:"#bd694c",timber:"#c09567",stone:"#d1c2a8",plaster:"#f0ece3"};
+              patchMassing({metadata:{...selectedMassing.metadata,exteriorFinish:finish},fillColor:tints[finish]});
+            }}>
+            <option value="standard">Katalogmaterial</option><option value="plaster">Kalkputz</option>
+            <option value="stone">Naturstein</option><option value="timber">Holz</option><option value="brick">Klinker</option>
+          </select></label>
+          <label>Balkon<select aria-label="Balkon" value={balcony?.rail ?? "none"}
+            disabled={!balconySettings(selectedMassing,activeSide,{})}
+            onChange={e=>changeBalcony(e.target.value==="none"?null:{rail:e.target.value as Balcony["rail"]})}>
+            <option value="none">Keiner · Seite {activeSide+1}</option>
+            <option value="glass">Glasgeländer</option><option value="iron">Metallstäbe</option>
+            <option value="stone">Steinbalustrade</option><option value="open">Offene Plattform</option>
+          </select></label>
+          {balcony && <>
+            <Metric name="Balkonbreite (m)" min={1.2} max={sideLength} value={balcony.width} onCommit={width=>changeBalcony({width})}/>
+            <Metric name="Ausladung (m)" min={.55} max={4} value={balcony.depth} onCommit={depth=>changeBalcony({depth})}/>
+            {edgeRoom>.0001 && <Metric name="Ab Mitte (m)" min={-edgeRoom} max={edgeRoom} value={balcony.offset} onCommit={offset=>changeBalcony({offset})}/>}
+            <label><input type="checkbox" checked={balcony.shade} disabled={selectedMassing.height<2.8}
+              onChange={e=>changeBalcony({shade:e.target.checked})}/>Lamellendach</label>
+          </>}
           {!cut && <button type="button" onClick={() => {
             const level = (layers.find(l => l.id === selectedMassing.layerId)?.elevation ?? 0) + (selectedMassing.elevationOffset ?? 0);
             switchLevel(Number(level.toFixed(5)));

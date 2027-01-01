@@ -75,6 +75,14 @@ async function exercise(browser, url, touch) {
     await point(.5,.5);
     await use("Zurück zum Entwurf");
     await button("Gartenblick").waitFor();
+    await use("Innenrundgang");
+    const inside=await lightMeasure();
+    await use("Schritt vorwärts");
+    await use("Schritt nach rechts");
+    const walked=await lightMeasure();
+    assert.ok(inside.range>24 && walked.range>24);
+    await use("Startpunkt");
+    await use("Rundgang beenden");
     assert.deepEqual((await model()).entities,example);
     console.log("Gartenblick",viewport.width,"px: PNG, Licht und Rückkehr OK", {day,night});
     await use("Projekt");
@@ -116,6 +124,23 @@ async function exercise(browser, url, touch) {
       assert.equal((await bodies())[0].metadata.massingFacade, style);
     }
     const chooseFace=toolbar.getByRole("combobox",{name:"Einzelfläche",exact:true});
+    await chooseFace.selectOption("3");
+    await toolbar.getByLabel("Balkon",{exact:true}).selectOption("glass");
+    await toolbar.getByLabel("Lamellendach",{exact:true}).check();
+    await toolbar.getByLabel("Bodenbelag",{exact:true}).selectOption("oak");
+    await toolbar.getByLabel("Außenhaut",{exact:true}).selectOption("brick");
+    const hostSettings=(await bodies())[0].metadata;
+    assert.equal(JSON.parse(hostSettings.massingBalconies)[3].shade,true);
+    assert.equal(hostSettings.floorFinish,"oak");
+    assert.equal(hostSettings.exteriorFinish,"brick");
+    await use("2D");
+    await page.locator('polygon[data-balcony-face="3"]').waitFor({state:"visible"});
+    await use("3D");
+    await surface();
+    await use("Draufsicht");
+    await chooseFace.selectOption("3");
+    for(let i=0;i<4;i++) await use("↶ Rückgängig");
+    assert.equal((await bodies())[0].metadata.massingBalconies,undefined);
     await chooseFace.selectOption("3");
     await toolbar.getByLabel("Öffnung in Fassadenmitte").selectOption("obj-window-standard");
     const exteriorWindow=(await model()).entities.at(-1);
@@ -266,7 +291,7 @@ async function exercise(browser, url, touch) {
     assert.deepEqual((await model()).entities, saved, "A reload must preserve the project");
     assert.deepEqual(errors, []);
     console.log("Chrome/WebGL " + viewport.width + "×" + viewport.height + (touch ? " Touch" : " Maus") +
-      ": volle Breite, Fensterkopie, Türanschlag 2D/3D, Geschosskopie, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
+      ": Rundgang, Balkon 2D/3D, Materialien, volle Breite, Fensterkopie, Türanschlag 2D/3D, Geschosskopie, Zeichnen, Maßeingabe, Korrektur, Verschieben, Fassade, EG/OG, Einrichtung, Undo, Wand, Kurve, Beet, Ansicht und Neuladen OK");
   } finally { await ctx.close(); }
 }
 

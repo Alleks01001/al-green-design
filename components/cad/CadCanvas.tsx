@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
 import { boundsIntersect, distance, entityBounds, entityCenter, makeId, polylineLength, roundMetric, translateEntity } from "@/core/cad/geometry";
 import { doorSwing } from "@/core/cad/openings";
+import { balconyPlans } from "@/core/cad/balconies";
 import { formatDimensionValue, resolveDimensionGeometry } from "@/core/cad/dimensions";
 import { snapPoint, type SnapResult } from "@/core/cad/snap";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
@@ -852,6 +853,10 @@ export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPla
       const points = entity.points.map(point => `${point.x * BASE_SCALE},${point.y * BASE_SCALE}`).join(" ");
       return (
         <g key={entity.id} data-layer-id={entity.layerId} data-layer-printable={printable ? "true" : "false"} onPointerDown={event => handleEntityPointerDown(event, entity)} className={locked ? "cadEntity locked" : "cadEntity"}>
+          {balconyPlans(entity).map(({index,corners,settings})=>
+            <polygon key={index} data-balcony-face={index} points={corners.map(p=>`${p.x*BASE_SCALE},${p.y*BASE_SCALE}`).join(" ")}
+              fill="#c6ab83" fillOpacity={.54*opacity} stroke={stroke} strokeWidth={1.8/zoom}
+              strokeDasharray={settings.rail==="open"?`${6/zoom} ${3/zoom}`:undefined} />)}
           <polygon points={points} fill={fill} fillOpacity={opacity * (cut && entity.metadata?.massing ? .16 : .72)} stroke={stroke} strokeWidth={cut && entity.metadata?.massing ? Math.max(strokeWidth,.18*BASE_SCALE) : strokeWidth} strokeDasharray={dashArray(entity.linePattern, zoom)} />
           <text x={entity.position.x * BASE_SCALE} y={entity.position.y * BASE_SCALE + 4 / zoom} textAnchor="middle" fontSize={12 / zoom} fill="#2f0c16">{entity.name}</text>
           {showDimensions && <DimensionLabel point={entity.position} text={`${roundMetric(entity.width)} × ${roundMetric(entity.depth)} m`} zoom={zoom} />}
