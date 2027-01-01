@@ -1,11 +1,60 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { objBoundsToCad, parseObjBounds } from '@/lib/mobile/objToCad';
+import { objBoundsToCad, parseObjMesh, type ObjMesh } from '@/lib/mobile/objToCad';
 import { useProjectStore } from '@/stores/projectStore';
 import { detectLiDARBridge, exportNativeLiDARScan, startNativeLiDARScan, stopNativeLiDARScan, type LiDARBridgeStatus } from '@/lib/mobile/lidarBridge';
 
 type NativeResult = { type?: string; progress?: number; fileUrl?: string; message?: string };
+
+function ObjMeshPreview({ mesh }: { mesh: ObjMesh }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
+
+    const width = canvas.clientWidth || 640;
+    const height = canvas.clientHeight || 420;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = '#08131f';
+    context.fillRect(0, 0, width, height);
+
+    const xs = mesh.vertices.map(vertex => vertex[0]);
+    const zs = mesh.vertices.map(vertex => vertex[2]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    const scale = Math.min((width - 32) / Math.max(maxX - minX, 0.1), (height - 32) / Math.max(maxZ - minZ, 0.1));
+    const point = (index: number) => [
+      16 + (mesh.vertices[index][0] - minX) * scale,
+      height - 16 - (mesh.vertices[index][2] - minZ) * scale
+    ];
+
+    context.strokeStyle = '#7dd3fc';
+    context.globalAlpha = 0.72;
+    context.lineWidth = 0.7;
+    for (const [a, b, c] of mesh.faces.slice(0, 24000)) {
+      const pa = point(a), pb = point(b), pc = point(c);
+      context.beginPath();
+      context.moveTo(pa[0], pa[1]);
+      context.lineTo(pb[0], pb[1]);
+      context.lineTo(pc[0], pc[1]);
+      context.closePath();
+      context.stroke();
+    }
+    context.globalAlpha = 1;
+    context.fillStyle = '#d7f9ff';
+    context.font = '12px system-ui';
+    context.fillText(mesh.vertices.length.toLocaleString('de-AT') + ' Vertices · ' + mesh.faces.length.toLocaleString('de-AT') + ' Dreiecke', 16, 20);
+  }, [mesh]);
+
+  return <canvas ref={canvasRef} className="scanMeshPreview" aria-label="LiDAR-Mesh-Vorschau" />;
+}
 
 export default function ScanStudio() {
   const store = useProjectStore();
@@ -15,7 +64,7 @@ export default function ScanStudio() {
   const [status, setStatus] = useState('Scan-Modul bereit.');
   const [progress, setProgress] = useState(0);
   const [bridge, setBridge] = useState<LiDARBridgeStatus>(() => ({ available: false, platform: 'web-fallback', message: 'Prüfe Gerät...' }));
-  const [files, setFiles] = useState<string[]>([]);
+  const [files, setFiles] = useState<string[]>([]);\n  const [mesh, setMesh] = useState<ObjMesh | null>(null);
 
   useEffect(() => {
     setBridge(detectLiDARBridge());
