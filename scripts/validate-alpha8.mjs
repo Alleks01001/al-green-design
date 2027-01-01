@@ -39,7 +39,7 @@ const {
 
 const port = 3128;
 const baseUrl = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
+const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
   cwd: process.cwd(),
   env: { ...process.env, PORT: String(port) },
   stdio: ["ignore", "pipe", "pipe"]
@@ -143,10 +143,10 @@ async function run() {
 
   const endpointChecks = [
     [studioResponse.status === 200, "Studio liefert nicht HTTP 200"],
-    [studio.includes('aria-label="Planungsmodule"') && studio.includes("Statik &amp; Tragwerk") && studio.includes("Objektdatenbank"), "Direkte Modulnavigation fehlt"],
-    [studio.includes("Architektur gestalten") && studio.includes("Gebäude einfügen"), "Architektur-Editor fehlt im Studio"],
-    [studio.includes('aria-label="Arbeitsbereiche"') && studio.includes("Architektur"), "Arbeitsbereich-Navigation fehlt"],
-    [studio.includes("Weitere Werkzeuge"), "Erweiterte Werkzeuge fehlen"],
+    [studio.includes('aria-label="Studio-Werkzeugleiste"') && studio.includes("Statik &amp; Tragwerk") && studio.includes("Objektdatenbank"), "Direkte Modulnavigation fehlt"],
+    [studio.includes('aria-label="Objektdatenbank im Studio"') && studio.includes("beliebig oft platzieren"), "Katalog im Studio fehlt"],
+    [studio.includes("Eigenschaften") && studio.includes("Architektur") && studio.includes("Zeichnen"), "Arbeitsbereich-Navigation fehlt"],
+    [studio.includes("Duplizieren") && studio.includes("Schnellwerkzeuge"), "Schnellwerkzeuge fehlen"],
     [versionResponse.status === 200 && version.includes("3.1.0-alpha.8"), "Versionsseite ist nicht Alpha 8"],
     [version.includes("3D-Wandaussparungen"), "Alpha-8-Funktionen fehlen auf der Versionsseite"],
     [libraryResponse.status === 200 && library.includes("Haustür 1,10 m"), "Architekturbauteile fehlen in der Library"],
@@ -176,6 +176,7 @@ async function run() {
     [sourceFiles.openings.includes("createHostedOpeningEntity") && sourceFiles.openings.includes("syncHostedOpenings"), "Wandkopplungs-Engine fehlt"],
     [sourceFiles.store.includes("moveHostedOpening") && sourceFiles.store.includes("removedIds.has(hostWallId)"), "Verschieben oder Kaskadenlöschen fehlt"],
     [sourceFiles.studio.includes("ArchitectureStudio") && sourceFiles.architectureStudio.includes("ArchitectureOpeningsPanel"), "Architekturpanel ist nicht eingebunden"],
+    [sourceFiles.studio.includes("StudioCatalog") && sourceFiles.studio.includes("onCatalogPlace"), "Katalog-Platzierung fehlt"],
     [sourceFiles.architecture.includes("schneidet die Wand in 3D"), "Echte Wandöffnung wird im Panel nicht bestätigt"],
     [sourceFiles.cad.includes("architectureOpening2d") && sourceFiles.cad.includes("openAngle"), "2D-Tür-/Fenstersymbole fehlen"],
     [sourceFiles.three.includes("addWallPiece") && sourceFiles.three.includes("hostedOpeningsForSegment"), "3D-Wandaufteilung fehlt"],
@@ -192,6 +193,10 @@ async function run() {
 
 try {
   await run();
+  if (process.env.GITHUB_ACTIONS === "true" || process.argv.includes("--browser")) {
+    const { testStudio } = await import("./validate-studio-browser.mjs");
+    await testStudio(baseUrl);
+  } else console.log("Chrome-Integration separat: npm run test:browser (in GitHub Actions verpflichtend).");
 } finally {
   server.kill("SIGTERM");
   await new Promise(resolve => {

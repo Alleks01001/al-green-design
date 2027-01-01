@@ -1,7 +1,18 @@
 import type { CadEntity } from "@/types/domain";
 
 export function isStructuralCandidate(entity: CadEntity) {
-  return entity.kind === "building" || entity.kind === "wall";
+  return entity.kind === "building" || entity.kind === "wall" || ["beam", "steel-beam"].includes(String(entity.metadata?.objectType));
+}
+
+// Elastic bending stress only, rectangular section, strong axis. No stability,
+// shear, serviceability, connections, load combinations or code checks.
+export function rectangularBendingCheck(momentKNm: number, widthMm: number, depthMm: number, strengthMPa: number) {
+  if (![momentKNm, widthMm, depthMm, strengthMPa].every(Number.isFinite) ||
+      momentKNm < 0 || widthMm <= 0 || depthMm <= 0 || strengthMPa <= 0) return null;
+  const sectionModulusMm3 = widthMm * depthMm * depthMm / 6;
+  const stressMPa = momentKNm * 1_000_000 / sectionModulusMm3;
+  const utilization = stressMPa / strengthMPa;
+  return [sectionModulusMm3, stressMPa, utilization].every(Number.isFinite) ? { sectionModulusMm3, stressMPa, utilization } : null;
 }
 
 // Idealized simply supported single-span beam under full-span uniform vertical

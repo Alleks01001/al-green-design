@@ -2,20 +2,54 @@ import * as THREE from "three";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 import type { CadEntity } from "@/types/domain";
 
-type Surface = "plaster" | "timber" | "roof" | "stone" | "metal" | "glass";
+type Surface = "plaster" | "timber" | "roof" | "stone" | "metal" | "glass" | "oak" | "travertine" | "brick";
 type Opening = { x: number; bottom: number; width: number; height: number; type: "window" | "door" | "garage" };
 type Batch = { positions: number[]; normals: number[]; uvs: number[] };
 type V = [number, number, number];
 
 // Original, deterministic material maps; no external assets, network or canvas.
 // UVs are expressed in metres, so the surface structure does not stretch with the building.
-function surfaceMaps(surface: Surface) {
+export function surfaceMaps(surface: Surface | "lawn" | "limestone" | "ripples") {
   const size=128, color=new Uint8Array(size*size*4), bump=new Uint8Array(size*size*4);
   for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
     const u=x/size,v=y/size;
     const noise=((Math.imul(x+31,374761393)^Math.imul(y+71,668265263))>>>0)%101/100-.5;
     let value=.91+noise*.12, relief=.52+noise*.22;
-    if(surface==="roof") {
+    if(surface==="lawn") {
+      const strip=Math.sin(Math.PI*2*u)*.022;
+      const flecks=Math.sin(6*Math.PI*u + 2*Math.sin(4*Math.PI*v))*.017;
+      value=.937+strip+flecks+noise*.15; relief=.51+noise*.47;
+    } else if(surface==="limestone") {
+      const seam=(u*2)%1<.014 || (v*4)%1<.026;
+      const grain=Math.cos(2*Math.PI*(u+v*3)+Math.sin(8*Math.PI*v))*.018;
+      const tone=Math.sin(Math.floor(u*2)*5+Math.floor(v*4)*7)*.026;
+      value=seam?.66:.946+tone+grain+noise*.061;relief=seam?.22:.64+grain+noise*.14;
+    } else if(surface==="oak") {
+      const row=Math.floor(v*10);
+      const board=(u*2+(row*7%10)/10)%1;
+      const joint=(v*10)%1<.048 || board<.01;
+      const grain=Math.sin(Math.PI*2*(v*51+.39*Math.sin(2*Math.PI*u*2)+row*.42));
+      const tint=Math.cos(row*8+Math.floor(u*2+(row*7%10)/10)*Math.PI);
+      value=joint?.58:.88+tint*.058+grain*.027+noise*.045;
+      relief=joint?.23:.56+grain*.04+noise*.06;
+    } else if(surface==="travertine") {
+      const vein=Math.sin(2*Math.PI*(v*8+.17*Math.sin(2*Math.PI*(u+v*2))));
+      const pores=noise>.45?.07:0;
+      const seam=(v*4)%1<.023||(u*2)%1<.01;
+      value=seam?.66:.924+vein*.024+noise*.06-pores;
+      relief=seam?.24:.56+noise*.08-pores*2;
+    } else if(surface==="brick") {
+      const row=Math.floor(v*12);
+      const col=u*4+(row%2)*.5;
+      const joint=(col%1)<.05||(v*12)%1<.12;
+      const tone=Math.sin(row*1.77+Math.floor(col)*13)*.062;
+      value=joint?1:.76+noise*.15+tone; relief=joint?.18:.65+noise*.25;
+    } else if(surface==="ripples") {
+      const a=Math.sin(2*Math.PI*(v*7+u*2)+Math.sin(2*Math.PI*(v+u*3)));
+      const b=Math.sin(2*Math.PI*(u*5-v*4)+Math.sin(2*Math.PI*(v*2+u)));
+      const caustic=Math.max(0,1-Math.abs(a+b)*3);
+      value=.88+a*.04+b*.036+caustic*.12;relief=.5+a*.21+b*.15;
+    } else if(surface==="roof") {
       const row=Math.floor(v*4), col=(u*4+(row%2)*.5)%1, course=(v*4)%1;
       const joint=col<.035 || course<.055;
       relief=joint?.19:.62+.16*Math.sin(col*Math.PI)-.16*course+noise*.05;

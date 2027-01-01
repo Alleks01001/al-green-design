@@ -20,11 +20,12 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
   root.rotation.y=THREE.MathUtils.degToRad(entity.rotation);
   const foliage=new THREE.Color(selected?"#83a65c":definition?.evergreen?"#375e42":type==="grass"?"#829c58":"#517d42");
   const stemMat=new THREE.MeshStandardMaterial({color:definition?.botanicalName.startsWith("Betula")?"#b4a99b":"#72513c",roughness:.96});
+  const wood:THREE.Matrix4[]=[];
+  const up=new THREE.Vector3(0,1,0);
   const branch=(a:THREE.Vector3,b:THREE.Vector3,r:number) => {
     const delta=b.clone().sub(a);
-    const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.55,r,delta.length(),7),stemMat);
-    mesh.position.copy(a).add(b).multiplyScalar(.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());mesh.castShadow=true;root.add(mesh);
+    const scale=new THREE.Vector3(r,delta.length(),r);
+    wood.push(new THREE.Matrix4().compose(a.clone().lerp(b,.5),new THREE.Quaternion().setFromUnitVectors(up,delta.normalize()),scale));
   };
   type Cluster={x:number;y:number;z:number;sx:number;sy:number;sz:number};
   const leaves:Cluster[]=[];
@@ -32,15 +33,26 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
   const count=quality==="preview"?22:quality==="ultra"?72:44;
   if(type==="tree") {
     branch(new THREE.Vector3(),new THREE.Vector3(0,h*.72,0),Math.min(w,d,h)*.045);
-    for(let i=0;i<7;i++){
-      const a=i/7*Math.PI*2+rnd()*.4;
-      branch(new THREE.Vector3(0,h*(.27+rnd()*.12),0),new THREE.Vector3(Math.cos(a)*w*.3,h*(.52+rnd()*.22),Math.sin(a)*d*.3),Math.min(w,d,h)*.015);
+    const forks:THREE.Vector3[]=[];
+    for(let i=0;i<8;i++){
+      const a=i*2.399963+rnd()*.36;
+      const start=new THREE.Vector3(0,h*(.28+i*.047),0);
+      const tip=new THREE.Vector3(Math.cos(a)*w*.17,start.y+h*(.12+rnd()*.1),Math.sin(a)*d*.17);
+      branch(start,tip,Math.min(w,d,h)*.019);
+      forks.push(tip);
     }
     for(let i=0;i<count;i++){
       const a=rnd()*Math.PI*2,t=rnd(),r=Math.sqrt(rnd())*(definition?.evergreen?(1-t*.75):Math.sin(Math.PI*(.18+t*.72)));
       const s=.11+rnd()*.12;
       leaves.push({x:Math.cos(a)*w*.32*r,y:h*(.43+.45*t),z:Math.sin(a)*d*.32*r,sx:w*s,sy:h*(.09+rnd()*.08),sz:d*s});
+      const v=leaves[i],tip=new THREE.Vector3(v.x,v.y,v.z);
+      const fork=forks.reduce((a,b)=>a.distanceToSquared(tip)<b.distanceToSquared(tip)?a:b);
+      branch(fork,tip,Math.min(w,d,h)*.006);
     }
+    const boughs=new THREE.InstancedMesh(new THREE.CylinderGeometry(.53,1,1,7),stemMat,wood.length);
+    boughs.name="plant:branches";
+    wood.forEach((m,i)=>boughs.setMatrixAt(i,m));
+    boughs.castShadow=true;boughs.receiveShadow=true;root.add(boughs);
   } else if(type==="grass") {
     stemMat.dispose();
     // Broad tapered blades in a single instanced mesh instead of dozens of draw calls.
@@ -67,8 +79,8 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
   if((definition?.bloomMonths.length && !definition.evergreen) || type==="perennial" || definition?.id==="plant-lavender"){
     const n=type==="tree"?8:type==="perennial"?16:12;
     for(let i=0;i<n;i++){
-      const a=i*2.399963, r=.18+rnd()*.16,s=type==="tree"?.025:.065;
-      blooms.push({x:Math.cos(a)*w*r,y:h*(type==="tree"?.69+rnd()*.22:.67+rnd()*.25),z:Math.sin(a)*d*r,sx:w*s,sy:h*(type==="perennial"?.11:.045),sz:d*s});
+      const cluster=leaves[Math.floor(rnd()*leaves.length)],s=type==="tree"?.018:.045;
+      blooms.push({x:cluster.x,y:cluster.y+cluster.sy*.87,z:cluster.z,sx:w*s,sy:h*(type==="perennial"?.09:.028),sz:d*s});
     }
   }
   function instances(items:Cluster[],color:THREE.Color,detail:number) {
@@ -76,11 +88,45 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
     const mesh=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,detail),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.95}),items.length);
     const dummy=new THREE.Object3D();
     items.forEach((v,i)=>{
-      dummy.position.set(v.x,v.y,v.z);dummy.scale.set(v.sx,v.sy,v.sz);dummy.rotation.set(rnd(),rnd()*Math.PI,rnd());
+      dummy.position.set(v.x,v.y,v.z);
+      dummy.scale.set(v.sx,v.sy,v.sz);
+      if (items === leaves) dummy.scale.multiplyScalar(quality === "preview" ? .84 : .58);
+      dummy.rotation.set(0,rnd()*Math.PI,0);
       dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,color.clone().multiplyScalar(.79+rnd()*.42));
     });
     mesh.castShadow=true;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();root.add(mesh);
   }
-  instances(leaves,foliage,quality==="ultra"?2:1);
+  // A shaded core carries the canopy silhouette. Folded sprays break up the
+  // edge with individual leaves without allocating one mesh per twig.
+  const spray = new THREE.BufferGeometry();
+  const vertices:number[] = [];
+  for (let i=0;i<5;i++) {
+    const a=i*2.399963, x=Math.cos(a), z=Math.sin(a), r=.65+i*.07;
+    const base=[0,i*.085,0], tip=[x*r,.3+i*.085,z*r];
+    const left=[.48*x-.21*z,.08+i*.085,.48*z+.21*x];
+    const right=[.48*x+.21*z,.08+i*.085,.48*z-.21*x];
+    vertices.push(...base,...left,...tip,...base,...tip,...right);
+  }
+  spray.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  spray.computeVertexNormals();
+  const perCluster=quality==="preview"?8:quality==="ultra"?56:28;
+  const sprays=new THREE.InstancedMesh(spray,new THREE.MeshStandardMaterial({side:THREE.DoubleSide,roughness:.92}),leaves.length*perCluster);
+  const twig=new THREE.Object3D();
+  for(let i=0;i<sprays.count;i++){
+    const v=leaves[Math.floor(i/perCluster)], a=i*2.399963;
+    const t=2*((i%perCluster)+.5)/perCluster-1, r=Math.sqrt(1-t*t);
+    const x=Math.cos(a)*r, z=Math.sin(a)*r;
+    twig.position.set(v.x+x*v.sx*.83,Math.max(0,v.y+t*v.sy*.8),v.z+z*v.sz*.83);
+    twig.rotation.set(z*.9,rnd()*Math.PI*2,-x*.9);
+    const scale=(quality==="preview"?.57:.41)*(.76+.53*rnd());
+    twig.scale.set(v.sx*scale,v.sy*scale,v.sz*scale);
+    twig.updateMatrix();
+    sprays.setMatrixAt(i,twig.matrix);
+    sprays.setColorAt(i,foliage.clone().offsetHSL((rnd()-.55)*.042,.035,.02+t*.024).multiplyScalar(.82+rnd()*.5));
+  }
+  sprays.name="plant:leaf-sprays";
+  sprays.castShadow=true;sprays.receiveShadow=true;
+  sprays.computeBoundingBox();sprays.computeBoundingSphere();root.add(sprays);
+  instances(leaves,foliage.clone().multiplyScalar(.69),1);
   instances(blooms,new THREE.Color(flowers[definition?.flowerColor.toLowerCase()??""]??"#d8b3c3"),1);
 }
