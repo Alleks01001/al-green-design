@@ -104,7 +104,7 @@ export default function ScanStudio() {
       <section className="scanHero">
         <p>AL Green Design · V0.39 WEB SCAN BRIDGE</p>
         <h1>Scan- und Import-Studio</h1>
-        <p>Webbasierter Scan- und Dateiimport mit optionaler nativer Geräte-Bridge. Es ist kein Apple-/iOS-Projekt enthalten.</p>
+        <p>Webbasierter Scan- und Dateiimport mit optionaler nativer Geräte-Bridge. Die native iOS-/ARKit-Quelle liegt im Repository unter `ios/ALGreenScanner`. Für den echten Scan muss daraus noch eine signierte iPhone-App gebaut und installiert werden.</p>
       </section>
 
       <section className="scanGrid">
