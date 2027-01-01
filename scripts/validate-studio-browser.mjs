@@ -43,6 +43,40 @@ async function exercise(browser, url, touch) {
     await page.goto(url);
     await page.waitForFunction(key => localStorage.getItem(key) !== null, storage);
     await surface();
+    // Work on the bundled example only, before switching to an empty plan.
+    // Sample the actual WebGL pixels, not just the presence of the canvas.
+    const example = (await model()).entities;
+    const lightMeasure = () => canvas.evaluate(async el => {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const sample = document.createElement("canvas");
+      sample.width=96; sample.height=64;
+      const c=sample.getContext("2d");
+      c.drawImage(el,0,0,96,64);
+      const rgba=c.getImageData(0,0,96,64).data;
+      let sum=0, low=255, high=0;
+      for(let i=0;i<rgba.length;i+=4){
+        const l=.21*rgba[i]+.72*rgba[i+1]+.07*rgba[i+2];
+        sum+=l; low=Math.min(l,low); high=Math.max(l,high);
+      }
+      return {mean:Math.round(sum/(96*64)),range:Math.round(high-low)};
+    });
+    await use("Gartenblick");
+    const light = toolbar.getByRole("combobox",{name:"Lichtstimmung"});
+    await light.waitFor();
+    const day = await lightMeasure();
+    assert.ok(day.range>55, JSON.stringify(day)+" Daylight scene must not be blank");
+    await light.selectOption("night");
+    const night=await lightMeasure();
+    assert.ok(night.range>32 && night.mean+8<day.mean, JSON.stringify({day,night})+" Night must be distinct");
+    await light.selectOption("daylight");
+    const [download] = await Promise.all([page.waitForEvent("download"),use("Foto als PNG")]);
+    assert.match(download.suggestedFilename(),/^AL_Green_Render_.*\.png$/);
+    assert.equal(await download.failure(),null);
+    await point(.5,.5);
+    await use("Zurück zum Entwurf");
+    await button("Gartenblick").waitFor();
+    assert.deepEqual((await model()).entities,example);
+    console.log("Gartenblick",viewport.width,"px: PNG, Licht und Rückkehr OK", {day,night});
     await use("Projekt");
     await toolbar.getByRole("button", { name: /Neues Projekt/ }).click();
     await page.getByRole("button", { name: /Projekt erstellen/ }).click();

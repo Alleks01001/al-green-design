@@ -23,6 +23,8 @@ const {createCatalogPlacement,createLinearCatalogPlacement,wallLocation}=require
 const {addDetailedObject}=require("@/components/render/detailedObjects");
 const {addDetailedBuilding}=require("@/components/render/detailedBuildings");
 const {addDetailedPlant}=require("@/components/render/detailedPlants");
+const {addBedPlanting}=require("@/components/render/plantedBeds");
+const {studioSky}=require("@/components/render/studioLight");
 const {uniformBeamForces,isStructuralCandidate}=require("@/core/platform/preliminaryStatics");
 const {rectangularBendingCheck}=require("@/core/platform/preliminaryStatics");
 const {placeFacadePanel,syncFacadePanels}=require("@/core/cad/facadePanels");
@@ -71,6 +73,9 @@ for(const style of ["gable","shed"]){
   const group=new THREE.Group();
   assert.ok(addMassingRoof(group,{...mass.entity,metadata:{...mass.entity.metadata,massingRoofStyle:style}},4));
   const geo=group.children[0].geometry;
+  assert.equal(geo.attributes.uv.count,geo.attributes.position.count);
+  assert.ok(geo.attributes.uv.array.every(Number.isFinite));
+  assert.ok(group.children[0].material.bumpMap);
   assert.ok([...geo.attributes.position.array,...geo.attributes.normal.array].every(Number.isFinite));
   geo.dispose();group.children[0].material.dispose();
 }
@@ -256,6 +261,33 @@ for(const id of ["obj-architecture-house-gable","obj-architecture-house-flat","o
   }
 }
 
+for (const mix of ["grasses","white","purple","bare"]) {
+  const group = new THREE.Group();
+  addBedPlanting(group,{id:"bed",points:corners,metadata:{bedMix:mix}},.15,"high");
+  if(mix==="bare"){assert.equal(group.children.length,0);continue;}
+  const stalk = group.getObjectByName("bed:stem"), bloom = group.getObjectByName("bed:bloom");
+  assert.equal(stalk.count,bloom.count);
+  assert.ok(stalk.count>0 && group.children.length===3);
+  for(let i=0;i<stalk.count;i++){
+    const a=new THREE.Matrix4(),b=new THREE.Matrix4();
+    stalk.getMatrixAt(i,a);bloom.getMatrixAt(i,b);
+    const root=new THREE.Vector3(0,-.5,0).applyMatrix4(a);
+    assert.ok(Math.abs(root.y-.15)<1e-5);
+    const tip=new THREE.Vector3(0,.5,0).applyMatrix4(a).applyMatrix4(b.invert());
+    assert.ok(tip.length()<1,"Stem must reach inside its flower head");
+  }
+}
+const skylights = new Set();
+for(const preset of ["daylight","overcast","golden-hour","night"]){
+  const sky=studioSky(preset,new THREE.Vector3(2,1,-1));
+  const {data,width,height}=sky.image;
+  assert.equal(width,2*height);
+  assert.equal(sky.mapping,THREE.EquirectangularReflectionMapping);
+  skylights.add(data[(height-1)*width*4]);
+  assert.ok(new Set(data).size>64);
+  sky.dispose();
+}
+assert.equal(skylights.size,4);
 for(const definition of PLANT_CATALOG){
   const entity={id:definition.id,kind:"plant",name:definition.commonName,shape:"circle",position:{x:2,y:3},rotation:17,width:definition.matureWidth,depth:definition.matureWidth,height:definition.matureHeight,metadata:{plantDefinitionId:definition.id}};
   const groups=["preview","high","ultra"].map(q=>{const g=new THREE.Group();addDetailedPlant(g,entity,.5,12,false,q);return g;});
@@ -264,6 +296,7 @@ for(const definition of PLANT_CATALOG){
   for(const g of groups){
     assert.deepEqual(g.position.toArray(),[2,.5,3]);
     assert.ok(g.children.length<=11,"Plant draw-call budget");
+    if(definition.category==="tree") assert.ok(g.getObjectByName("plant:branches")?.count>22);
     if (definition.category!=="grass") {
       const leaves = g.getObjectByName("plant:leaf-sprays");
       assert.ok(leaves?.count >= 176 && leaves.instanceMatrix.array.every(Number.isFinite));

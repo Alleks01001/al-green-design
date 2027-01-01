@@ -5,9 +5,32 @@ import { hostedOpeningsForSegment } from "@/core/cad/openings";
 import { surfaceMaps } from "./detailedBuildings";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
 
+// Keep shared instancing and picking indices. Project a metre of finish onto
+// a metre of the finished panel (not the unit box), continuous across bays.
+function metreFinish(material: THREE.MeshStandardMaterial) {
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace("#include <uv_vertex>", `
+      #include <uv_vertex>
+      #if defined(USE_INSTANCING) && defined(USE_MAP)
+        vec3 panelPoint = (instanceMatrix * vec4(position,1.0)).xyz;
+        vec2 along = normalize(instanceMatrix[0].xz);
+        vec2 across = normalize(instanceMatrix[2].xz);
+        vec2 grain = vec2(dot(panelPoint.xz, along), panelPoint.y);
+        if (abs(normal.y) > 0.9) grain.y = dot(panelPoint.xz, across);
+        else if (abs(normal.x) > 0.9) grain.x = dot(panelPoint.xz, across);
+        vMapUv = grain;
+        #ifdef USE_BUMPMAP
+          vBumpMapUv = grain;
+        #endif
+      #endif
+    `);
+  };
+  return material;
+}
+
 // Each panel is built in its own local wall plane. A curved outline uses short
 // chords so that every element follows the same footprint and storey level.
-export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number, openings: CadEntity[] = []) {
+export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: number, openings: CadEntity[] = [], windowGlow = 0) {
   if (!entity.metadata?.massing) return;
   let faceStyles: Record<string, string> = {};
   try { faceStyles = JSON.parse(String(entity.metadata.massingFaceStyles ?? "{}")) ?? {}; } catch { /* use default */ }
@@ -133,7 +156,19 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
             angle + (wood ? .23 : -.18), Math.min(bay/n*.48,wood?.061:.052), storey-.045,wood?.135:.295));
         }
       }
-      if (style === "classic") walls.push(matrix(x + nx * .09, y + height / 2 + .07, z + nz * .09, angle, width + .22, .14, .3));
+      if (individual && height > .6) {
+        // Recessed reveals, projecting sill and a slim inner sash.
+        walls.push(matrix(x + nx*.092, y - height/2 - .036, z + nz*.092, angle, width+.145,.072,.235));
+        for (const sign of [-1,1]) {
+          const inset = sign * (width/2 - .026);
+          frames.push(matrix(x + ux*inset, y, z + uz*inset, angle, .052, height, .125));
+        }
+        if (style === "classic") {
+          walls.push(matrix(x + nx * .09, y + height / 2 + .07, z + nz * .09, angle, width + .22, .14, .3));
+          frames.push(matrix(x, y, z, angle, .042, height, .085));
+          frames.push(matrix(x, y+height*.19, z, angle, width, .038, .09));
+        }
+      }
     }
     }
   }
@@ -141,8 +176,9 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
   const surface = finish?.category === "wood" ? "timber" : finish?.category === "stone" ? "stone" : "plaster";
   const wall = new THREE.MeshStandardMaterial({ color: entity.fillColor ?? finish?.color ?? "#d8d1ca", roughness: .8,
     ...surfaceMaps(surface), bumpScale: surface === "plaster" ? .004 : .013 });
-  const glass = new THREE.MeshStandardMaterial({ color: "#7597a2", roughness: .16, metalness: .18, transparent: true,
-    opacity: .48, depthWrite: false, ...surfaceMaps("glass"), bumpScale: 0 });
+  metreFinish(wall);
+  const glass = new THREE.MeshStandardMaterial({ color: "#7896a3", roughness: .105, metalness: .38, transparent: true,
+    opacity: .53, depthWrite: false, emissive: "#ffb772", emissiveIntensity: windowGlow });
   const archProfile = (infill: boolean) => {
     const shape = new THREE.Shape();
     shape.moveTo(-.5, 0);
@@ -155,7 +191,7 @@ export function addMassingFacade(group: THREE.Group, entity: CadEntity, baseY: n
     ["wall", walls, wall],
     ["frame", frames, new THREE.MeshStandardMaterial({ color: frameColor, roughness: .46, metalness: .35 })],
     ["glass", panes, glass],
-    ["slat", slats, new THREE.MeshStandardMaterial({ color: "#cd8950", roughness: .7, ...(slats.length ? surfaceMaps("timber") : {}) })],
+    ["slat", slats, metreFinish(new THREE.MeshStandardMaterial({ color: "#cb9260", roughness: .7, bumpScale:.007, ...(slats.length ? surfaceMaps("timber") : {}) }))],
     ["fin", ribs, new THREE.MeshStandardMaterial({ color: frameColor, roughness:.38, metalness:.54 })],
     ["arch", arches, wall], ["fanlight", archedGlass, glass]
   ] as const) {

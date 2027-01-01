@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CadEntity, Vec2 } from "@/types/domain";
+import { surfaceMaps } from "./detailedBuildings";
 
 // In plan space the ridge follows the long local axis, even after rotating a building.
 export function addMassingRoof(group: THREE.Group, entity: CadEntity, baseY: number) {
@@ -23,8 +24,20 @@ export function addMassingRoof(group: THREE.Group, entity: CadEntity, baseY: num
     && Math.min(Math.abs(slope(a)), Math.abs(slope(b))) > 1e-8;
   const y = baseY + entity.height;
   const top = (p: Vec2) => y + .12 + rise * (style === "shed" ? (coord(p) - lo) / (hi - lo) : 1 - 2 * Math.abs(slope(p)) / (hi - lo));
-  const positions: number[] = [];
-  const push = (p: Vec2, h: number) => positions.push(p.x, h, p.y);
+  const positions: number[] = [], uvs: number[] = [], colors: number[] = [];
+  const run = (hi - lo) / (style === "gable" ? 2 : 1);
+  const pitch = Math.hypot(run, rise) / run;
+  const finish = new THREE.Color(String(entity.metadata?.massingRoofColor ?? "#50555b"));
+  const edge = new THREE.Color(entity.fillColor ?? "#d9d3c8");
+  function push(p: Vec2, h: number, fascia = false) {
+    positions.push(p.x, h, p.y);
+    const along = alongX ? p.x * c + p.y * s : p.y * c - p.x * s;
+    // Sample one neutral texel on the gable infill, not rows of vertical tiles.
+    if (fascia || h === y) uvs.push(.1, .1);
+    else uvs.push(along, slope(p) * pitch);
+    const color = fascia ? edge : finish;
+    colors.push(color.r, color.g, color.b);
+  }
   // Cut individual triangles so a ridge through several wings cannot bridge
   // a courtyard. Only the original perimeter gets vertical faces.
   const triangles = THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p.x, p.y)), []);
@@ -48,8 +61,8 @@ export function addMassingRoof(group: THREE.Group, entity: CadEntity, baseY: num
     }
   }
   function fascia(a: Vec2,b: Vec2) {
-    push(a,y); push(a,top(a)); push(b,top(b));
-    push(a,y); push(b,top(b)); push(b,y);
+    push(a,y,true); push(a,top(a),true); push(b,top(b),true);
+    push(a,y,true); push(b,top(b),true); push(b,y,true);
   }
   const boundary = THREE.ShapeUtils.isClockWise(pts.map(p => new THREE.Vector2(p.x,p.y))) ? [...pts].reverse() : pts;
   boundary.forEach((a,i) => {
@@ -61,6 +74,10 @@ export function addMassingRoof(group: THREE.Group, entity: CadEntity, baseY: num
   if (!positions.length) return false;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)); geometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: String(entity.metadata?.massingRoofColor ?? "#50555b"), roughness: .8, side: THREE.DoubleSide }));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs,2));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors,3));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    vertexColors:true, ...surfaceMaps("roof"), bumpScale:.019, roughness: .79, side: THREE.DoubleSide
+  }));
   mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); return true;
 }

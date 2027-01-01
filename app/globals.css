@@ -462,6 +462,9 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioRibbon .massingDraftBar,.studioRibbon .cadCommands{position:static;display:flex;align-items:center;justify-content:flex-start;gap:6px;font-size:13px;min-height:32px;background:transparent;color:#ffe7d7;padding:0;white-space:nowrap;flex:1 0 auto;flex-wrap:nowrap}
 .studioRibbon .canvasCommands{border-top:1px solid #704051}
 .studioRibbon .viewCommands{margin-left:auto;border:0}
+.studioRibbon .massingDraftBar .gardenView{background:#175748;border-color:#76c0a3;color:#f7fff5}
+.studioRibbon .massingDraftBar select{font:inherit;background:#481e2a;border:1px solid #875263;min-height:34px;border-radius:6px;color:#fff4ea;padding:4px 6px}
+@media(pointer:coarse){.studioRibbon .massingDraftBar select{min-height:44px;font-size:16px}}
 .studioRibbon .canvasCommands output{font-variant-numeric:tabular-nums;color:#8ce5c5}
 .studioRibbon .cadCommands .commandHint{margin-right:auto}
 .studioRibbon .ribbonPanel{inset-inline:0;width:100%;border-radius:0 0 12px 12px;max-height:min(62dvh,calc(100dvh - 100% - 8px));padding:12px max(16px,calc((100% - 980px)/2))}

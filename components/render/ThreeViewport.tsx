@@ -9,6 +9,7 @@ import { elevationAt } from "@/engines/terrain/terrainEngine";
 import { doorSwing, hostedOpeningsForSegment } from "@/core/cad/openings";
 import { addDetailedObject } from "./detailedObjects";
 import { surfaceMaps } from "./detailedBuildings";
+import { studioSky } from "./studioLight";
 import { addDetailedPlant } from "./detailedPlants";
 import { addBedPlanting } from "./plantedBeds";
 import { addMassingFacade } from "./massingFacade";
@@ -213,7 +214,7 @@ function addCatalogObject(group: THREE.Group, entity: CadEntity, y: number, sele
     const swing = doorSwing(entity);
     const frameWidth = swing.frame;
     const frameDepth = Math.max(.05, entity.depth * .82);
-    const glass = new THREE.MeshStandardMaterial({ color: "#89b8c8", roughness: .14, metalness: .02, transparent: true, opacity: .42 });
+    const glass = new THREE.MeshStandardMaterial({ color: "#7896a3", roughness: .105, metalness: .38, transparent: true, opacity: .53, depthWrite: false });
     const frame = selected ? createEntityMaterial(entity, "#d9a05e") : dark;
     box(frameWidth, entity.height, frameDepth, -entity.width / 2 + frameWidth / 2, entity.height / 2, 0, frame);
     box(frameWidth, entity.height, frameDepth, entity.width / 2 - frameWidth / 2, entity.height / 2, 0, frame);
@@ -352,7 +353,12 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
   walkMode?: boolean;
 } = {}) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const cameraStateRef = useRef({ ...initialView });
+  const designCamera = useRef({ ...initialView });
+  const designTarget = useRef(new THREE.Vector3(0, 1.95, 0));
+  const photoCamera = useRef({ ...initialView });
+  const photoTarget = useRef(new THREE.Vector3());
+  const sky = useRef<{ key: string; texture: THREE.DataTexture } | null>(null);
+  const [present, setPresent] = useState(false);
   const previousLevel = useRef<number | null>(null);
   const orbitBeforeCut = useRef({ ...initialView });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
@@ -361,7 +367,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
   const draftActions = useRef<{ finish: () => void; cancel: () => void; back: () => void; enter: (length:number,degrees:number) => void } | null>(null);
   const draft = useRef<{ tool: string; layer: string; points: Vec2[]; anchor: THREE.Vector3 | null }>({ tool: "", layer: "", points: [], anchor: null });
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, setViewMode,
+  const { entities, layers, selectedIds, setSelectedIds, terrain, plantingSettings, renderSettings, updateRenderSettings, setViewMode,
     activeTool, activeLayerId, moveEntities, addEntity, snapEnabled, gridVisible, gridSize, orthogonalMode, viewMode, undo, redo, deleteSelected, duplicateSelected, setTool } = useProjectStore();
   const contour = contourTools.includes(activeTool);
   const span = spanTools.includes(activeTool);
@@ -370,13 +376,19 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
   actions.current = { setSelectedIds, moveEntities, addEntity, undo, redo, deleteSelected, duplicateSelected };
   const interaction = useRef({ onFacePick, linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace });
   interaction.current = { onFacePick, linePreset, onLinearPlace, onCatalogPlace, massingSettings, onMassingPlace, onMassingWall, onMassingVertex, onStructuralPlace };
-  const targetRef = useRef(new THREE.Vector3(0, 1.95, 0));
+  const canPresent = !cut && !editMassing && !walkMode && activeTool === "select";
+  const photo = canPresent && present;
+  const cameraStateRef = photo ? photoCamera : designCamera;
+  const targetRef = photo ? photoTarget : designTarget;
+  useEffect(() => { if (!canPresent) setPresent(false); }, [canPresent]);
   const selectedNames = entities.filter(entity => selectedIds.includes(entity.id)).map(entity => entity.name);
   const navigation = useRef<(mode: "home" | "in" | "out" | "top") => void>(() => {});
 
   useEffect(() => {
     const host = mountRef.current;
     return () => {
+      sky.current?.texture.dispose();
+      sky.current = null;
       rendererRef.current?.dispose();
       rendererRef.current = null;
       host?.replaceChildren?.();
@@ -411,7 +423,37 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
     const aspect = Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight);
     const camera = new THREE.PerspectiveCamera(viewAngle(aspect), aspect, 0.06, 500);
     const datum = elevationAt(terrain,0,0);
-    const centerY = datum + (cut ? cut.floor : 1.95);
+    const centerY = datum + (photo ? 1.65 : cut ? cut.floor : 1.95);
+    const shown = storeyEntities(entities, layers, cut);
+    const layerMap = new Map(layers.map(layer => [layer.id, layer]));
+    // Fit the architecture rather than the whole plot. A vertical lens shift
+    // keeps the camera horizontal and facade edges parallel at eye level.
+    const envelope = new THREE.Box3();
+    if (photo) for (const e of shown) {
+      if (!e.metadata?.massing) continue;
+      const top = datum + (layerMap.get(e.layerId)?.elevation ?? 0) + (e.elevationOffset ?? 0) + e.height;
+      for (const point of e.points) envelope.expandByPoint(new THREE.Vector3(point.x, top, point.y));
+    }
+    const focus = envelope.getCenter(new THREE.Vector3()).setY(centerY);
+    const extent = envelope.getSize(new THREE.Vector3());
+    function gardenRadius() {
+      const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const facade = (extent.x + .26 * extent.z) / (1.72 * slope * camera.aspect);
+      const roof = (envelope.max.y + 1.4 - centerY) / (1.09 * slope);
+      return THREE.MathUtils.clamp(extent.z * .5 + Math.max(facade, roof), 12, 140);
+    }
+    function shiftLens() {
+      const h = Math.max(1, renderer.domElement.clientHeight || mount?.clientHeight || 1);
+      const w = h * camera.aspect;
+      camera.setViewOffset(w, h, 0, -.14 * h, w, h);
+    }
+    if (photo) {
+      shiftLens();
+      if (cameraStateRef.current.radius === 0) {
+        targetRef.current.copy(focus);
+        cameraStateRef.current = { azimuth: .24, elevation: 0, radius: gardenRadius() };
+      }
+    }
     const nextLevel = cut?.base ?? null;
     if (previousLevel.current !== nextLevel) {
       if (previousLevel.current === null) {
@@ -437,12 +479,26 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     if (renderer.domElement.parentElement !== mount) mount.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(environment.hemiSky, environment.hemiGround, 1.55 * renderSettings.ambientStrength));
-    const solarAltitude = Math.max(0.08, Math.sin(((renderSettings.hour - 6) / 12) * Math.PI));
+    const evening = renderSettings.preset === "golden-hour", night = renderSettings.preset === "night";
+    const solarAltitude = Math.max(0.08, Math.sin((((renderSettings.hour ?? 14) - 6) / 12) * Math.PI));
     const sunIntensity = (renderSettings.preset === "night" ? 0.35 : renderSettings.preset === "overcast" ? 1.25 : 3.2) * renderSettings.shadowStrength;
     const sun = new THREE.DirectionalLight(environment.sun, sunIntensity);
-    const sunAngle = THREE.MathUtils.degToRad(renderSettings.azimuth);
-    sun.position.set(Math.sin(sunAngle) * 22, 4 + solarAltitude * 24, Math.cos(sunAngle) * 22);
+    const sunAngle = THREE.MathUtils.degToRad(renderSettings.azimuth ?? 135);
+    sun.position.set(Math.sin(sunAngle) * 22, 4 + solarAltitude * (evening ? 4 : 24), Math.cos(sunAngle) * 22);
+    const reflections = renderSettings.quality !== "preview" && !!renderer.extensions?.has("EXT_color_buffer_float");
+    if (photo || reflections || walkMode) {
+      const key = [renderSettings.preset, sunAngle, solarAltitude].join("/");
+      if (key !== sky.current?.key) {
+        sky.current?.texture.dispose();
+        sky.current = { key, texture: studioSky(renderSettings.preset, sun.position) };
+      }
+      if (photo || walkMode) scene.background = sky.current.texture;
+      if (reflections) {
+        scene.environment = sky.current.texture;
+        scene.environmentIntensity = night ? .68 : .53;
+      }
+    }
+    scene.add(new THREE.HemisphereLight(environment.hemiSky, environment.hemiGround, (reflections ? 1.05 : 1.55) * renderSettings.ambientStrength));
     sun.castShadow = true;
     const shadowMapSize = renderSettings.quality === "ultra" ? 4096 : renderSettings.quality === "high" ? 2048 : 1024;
     sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
@@ -454,13 +510,12 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
     sun.shadow.camera.bottom = -22;
     scene.add(sun);
 
-    const fill = new THREE.DirectionalLight("#c8d9ff", 0.75);
+    const fill = new THREE.DirectionalLight("#c8d9ff", night ? .12 : evening ? .38 : .68);
     fill.position.set(-10, 8, -12);
     scene.add(fill);
 
     const group = new THREE.Group();
     scene.add(group);
-    const layerMap = new Map(layers.map(layer => [layer.id, layer]));
 
     // Reuse material maps across all garden elements within the scene. The
     // renderer cleanup releases each shared texture exactly once.
@@ -476,7 +531,6 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       for(let i=0;i<pos.count;i++) uv.setXY(i,pos.getX(i)/size,pos.getZ(i)/size);
       return {...maps,bumpScale:type==="ripples"?.045:.018};
     }
-    const shown = storeyEntities(entities, layers, cut);
     const layerZ = layerMap.get(activeLayerId)?.elevation ?? 0;
     const floorOffset = cut ? Number((cut.floor - layerZ).toFixed(6)) : 0;
     const workOffset = activeTool?.startsWith("massing-") ? massingSettings?.elevation ?? floorOffset : floorOffset;
@@ -495,17 +549,25 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       terrainMesh.castShadow = true;
       group.add(terrainMesh);
 
-      if (renderSettings.gridVisible3d && gridVisible) {
+      if (!photo && renderSettings.gridVisible3d && gridVisible) {
         const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), new THREE.LineBasicMaterial({ color: "#36533b", transparent: true, opacity: 0.16 }));
         wire.position.y = 0.006;
         group.add(wire);
       }
     }
 
+    if (photo) {
+      const meadow = new THREE.Mesh(new THREE.PlaneGeometry(340, 340),
+        new THREE.MeshStandardMaterial({ color: environment.ground, roughness: 1 }));
+      meadow.rotation.x = -Math.PI/2;
+      meadow.position.y = terrain.points.reduce((low, p) => Math.min(low, terrain.baseElevation + p.elevation), datum) - .08;
+      meadow.receiveShadow = true;
+      scene.add(meadow);
+    }
     const openings = shown.filter(e=>e.metadata?.architectureOpening);
     for (const entity of shown) {
       if (entity.kind === "annotation" && entity.shape !== "line" && entity.shape !== "polyline") continue;
-      const selected = selectedIds.includes(entity.id);
+      const selected = !photo && selectedIds.includes(entity.id);
       const layerElevation = layerMap.get(entity.layerId)?.elevation ?? 0;
       // A level floor must stay on the drawing plane when the site slopes.
       const fixedDatum = entity.metadata?.massing || entity.metadata?.drawingPlane ||
@@ -542,7 +604,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
         const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(.02, entity.height), bevelEnabled: false });
         geometry.rotateX(-Math.PI / 2);
         const type = entity.metadata.landscapeType;
-        const finish = entity.kind === "water" ? {...siteFinish("ripples",geometry),roughness:.27,opacity:.91}
+        const finish = entity.kind === "water" ? {...siteFinish("ripples",geometry),roughness:.14,metalness:.29,opacity:.89}
           : type==="terrace" || type==="path" ? siteFinish("limestone",geometry) : {};
         const mesh = new THREE.Mesh(geometry, createEntityMaterial(entity,materialColor(entity),finish));
         mesh.position.y = baseY; mesh.receiveShadow = true; mesh.castShadow = true; entityGroup.add(mesh);
@@ -570,7 +632,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
           if (!cut && showMassingRoofs && entity.metadata?.massingRoof !== false) {
             if (!addMassingRoof(entityGroup, entity, baseY)) slab(thickness, baseY + entity.height - thickness);
           }
-          addMassingFacade(entityGroup, { ...entity, fillColor: materialColor(entity) }, baseY, openings);
+          addMassingFacade(entityGroup, { ...entity, fillColor: materialColor(entity) }, baseY, openings, night ? .84 : evening ? .18 : 0);
           if (selected && selectedIds.length===1 && activeFace!==undefined && entity.points[activeFace] && !editMassing && !walkMode) {
             const a = entity.points[activeFace], b = entity.points[(activeFace+1)%entity.points.length];
             const y = baseY + entity.height + .035;
@@ -626,7 +688,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       scene.add(ground);
     }
 
-    if (renderSettings.gridVisible3d && gridVisible) {
+    if (!photo && renderSettings.gridVisible3d && gridVisible) {
       const grid = new THREE.GridHelper(40, Math.min(400, Math.round(40 / (gridSize || .5))), "#794556", "#9cb19a");
       grid.position.y = datum + layerZ + workOffset + .003;
       (grid.material as THREE.Material).transparent = true;
@@ -772,6 +834,10 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       if (event.defaultPrevented || (event.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA|BUTTON/.test(event.target.tagName))) return;
       const modifier = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
+      if (photo) {
+        if (key === "escape") setPresent(false);
+        return;
+      }
       if (key === "enter" && contour) { event.preventDefault(); finishMassing(); }
       else if (key === "escape" && drawing) cancelMassing();
       else if ((key === "backspace" || (modifier && key === "z" && !event.shiftKey)) && (massingPoints.length || drawStart)) {
@@ -834,7 +900,10 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
     }
 
     navigation.current = mode => {
-      if (mode === "home") {
+      if (mode === "home" && photo) {
+        azimuth = .24; elevation = 0; radius = gardenRadius();
+        targetRef.current.copy(focus);
+      } else if (mode === "home") {
         azimuth = cut ? 0 : initialView.azimuth;
         elevation = cut ? Math.PI / 2 - .001 : initialView.elevation;
         radius = initialView.radius;
@@ -890,7 +959,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       lastPointer = { ...pointerOrigin };
       gesture = "orbit";
       renderer.domElement.setPointerCapture(event.pointerId);
-      if (walking || panning || event.altKey) return;
+      if (photo || walking || panning || event.altKey) return;
       const handleHit = editEntity ? rayAt(event).intersectObjects(handles.children, false)[0] : undefined;
       if (handleHit) {
         vertexIndex = handleHit.object.userData.vertexIndex; vertexPosition = null;
@@ -947,10 +1016,10 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
         fingers.set(event.pointerId, event);
         const after = pinch();
         if (before && after && !walking) {
-          const pivot = groundAt(before, massingY());
+          const pivot = photo ? null : groundAt(before, massingY());
           // Target height can be above the work plane. Scale the distance to
           // that plane, not just the distance to the orbit centre.
-          const offset = (targetRef.current.y - massingY()) / Math.sin(elevation);
+          const offset = pivot ? (targetRef.current.y - massingY()) / Math.sin(elevation) : 0;
           const scale = before.distance / after.distance;
           radius = THREE.MathUtils.clamp(radius * scale + (pivot ? offset * (scale - 1) : 0), 2, 140);
           updateCamera();
@@ -1014,7 +1083,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       }
       if (gesture !== "orbit") return;
       azimuth -= dx * 0.006;
-      elevation = Math.max(0.18, Math.min(Math.PI / 2 - .001, elevation + dy * 0.005));
+      if (!photo) elevation = Math.max(0.18, Math.min(Math.PI / 2 - .001, elevation + dy * 0.005));
       updateCamera();
     }
 
@@ -1095,7 +1164,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       if (!pointerDown || event.pointerId !== pointerId) return;
       pointerDown = false;
       if (renderer.domElement.hasPointerCapture(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
-      if (walking) return;
+      if (walking || photo) return;
       if (vertexIndex !== null) {
         const index = vertexIndex, point = vertexPosition;
         restoreVertex();
@@ -1217,6 +1286,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       needsFrame = true;
       camera.aspect = Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight);
       camera.fov = viewAngle(camera.aspect);
+      if (photo) shiftLens();
       camera.updateProjectionMatrix();
       renderer.setSize(mount.clientWidth, mount.clientHeight);
     };
@@ -1257,7 +1327,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       sun.shadow.dispose();
       renderer.renderLists?.dispose();
     };
-  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, cut, contour, span, drawing, activeFace]);
+  }, [entities, layers, selectedIds, terrain, plantingSettings, renderSettings, webglUnavailable, activeTool, activeLayerId, showMassingRoofs, editMassing, snapEnabled, gridVisible, gridSize, orthogonalMode, walkMode, viewMode, massingSettings?.elevation, cut, contour, span, drawing, activeFace, photo, cameraStateRef, targetRef]);
 
   if (webglUnavailable) {
     return (
@@ -1273,7 +1343,8 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
 
   const openChain = activeTool === "wall-chain" || activeTool === "polyline";
   const finishLabel = openChain ? "Linie abschließen" : (activeTool === "polygon" ? "Polygon" : footprintLabel) + " schließen";
-  const prompt = walkMode ? "WASD: gehen · Ziehen: umsehen · Q/E: Höhe"
+  const prompt = photo ? "1,65 m · Ziehen: Rundblick · Zwei Finger: Zoom"
+    : walkMode ? "WASD: gehen · Ziehen: umsehen · Q/E: Höhe"
     : editMassing ? "Markierte Eckpunkte ziehen"
     : contour ? (draftCount === 0 ? "Ersten Punkt setzen" : draftCount >= 3 && !openChain ? "Startpunkt antippen oder Enter" : "Nächsten Punkt setzen")
     : span ? (draftCount ? "Endpunkt setzen" : "Ziehen oder zwei Punkte setzen")
@@ -1283,6 +1354,20 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
     : activeTool === "catalog-place" ? "Einfügepunkt wählen"
     : selectedNames.length ? selectedNames.slice(0, 2).join(" · ") : "Bauteil ziehen · Frei drehen · Zwei Finger: Zoom und Pan";
   const controls = <div className="massingDraftBar" aria-label="3D-Befehle">
+    {canPresent && <button type="button" className="gardenView" aria-pressed={photo} onClick={() => {
+      if (!photo) photoCamera.current.radius = 0;
+      setPresent(!photo);
+    }}>{photo ? "Zurück zum Entwurf" : "Gartenblick"}</button>}
+    {photo && <>
+      <select aria-label="Lichtstimmung" value={renderSettings.preset}
+        onChange={event => updateRenderSettings({ preset: event.target.value as typeof renderSettings.preset })}>
+        <option value="daylight">Tageslicht</option>
+        <option value="golden-hour">Abendsonne</option>
+        <option value="overcast">Bedeckt</option>
+        <option value="night">Nacht</option>
+      </select>
+      <button type="button" onClick={() => window.dispatchEvent(new Event("algreen:export-render"))}>Foto als PNG</button>
+    </>}
     {draftCount>0 && (contour || linearTools.includes(activeTool)) &&
       <ExactEdge key={activeTool} onEnter={(m,d)=>draftActions.current?.enter(m,d)}/>}
     {contour && <button type="button" className="finishContour" disabled={draftCount < (openChain ? 2 : 3)} onClick={() => draftActions.current?.finish()}>{finishLabel}</button>}
@@ -1293,7 +1378,7 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
     {!walkMode && <div className="viewCommands">
       <button type="button" aria-label="Vergrößern" onClick={() => navigation.current("in")}>＋</button>
       <button type="button" aria-label="Verkleinern" onClick={() => navigation.current("out")}>−</button>
-      <button type="button" onClick={() => navigation.current("top")}>Draufsicht</button>
+      {!photo && <button type="button" onClick={() => navigation.current("top")}>Draufsicht</button>}
       <button type="button" onClick={() => navigation.current("home")}>Ansicht zurücksetzen</button>
     </div>}
   </div>;
