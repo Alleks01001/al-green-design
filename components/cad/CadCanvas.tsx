@@ -1,10 +1,15 @@
 "use client";
 
+import { onStorey, storeyEntities, type StoreyCut } from "@/core/cad/massing";
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
 import { boundsIntersect, distance, entityBounds, entityCenter, makeId, polylineLength, roundMetric, translateEntity } from "@/core/cad/geometry";
+import { doorSwing } from "@/core/cad/openings";
+import { balconyPlans } from "@/core/cad/balconies";
 import { formatDimensionValue, resolveDimensionGeometry } from "@/core/cad/dimensions";
 import { snapPoint, type SnapResult } from "@/core/cad/snap";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
+import type { LinearCatalogSelection } from "@/core/cad/catalogPlacement";
 import { useProjectStore } from "@/stores/projectStore";
 import type { CadEntity, DimensionMode, DimensionUnit, Vec2 } from "@/types/domain";
 
@@ -29,6 +34,8 @@ const TOOL_HELP: Record<string, string> = {
   hexagon: "Mittelpunkt und Größe des Sechsecks setzen",
   star: "Mittelpunkt und Größe des Sterns setzen",
   wall: "Startpunkt und Endpunkt der Wand oder Mauer setzen",
+  "wall-chain": "Wandpunkte setzen · Enter schließt die Wandkette ab",
+  "building-outline": "Gebäudeecken setzen · Enter schließt den Grundriss ab",
   fence: "Startpunkt und Endpunkt des Zauns setzen",
   hedge: "Startpunkt und Endpunkt der Hecke setzen",
   path: "Startpunkt und Endpunkt des Weges setzen",
@@ -38,7 +45,8 @@ const TOOL_HELP: Record<string, string> = {
   pool: "Zwei Ecken des Pools setzen",
   stairs: "Zwei Ecken des Treppenlaufs setzen",
   plant: "Pflanze mit einem Klick platzieren",
-  dimension: "Zwei Messpunkte setzen"
+  dimension: "Zwei Messpunkte setzen",
+  "catalog-place": "Katalogeintrag im Plan platzieren · Esc beendet"
 };
 
 type DragState =
@@ -111,7 +119,13 @@ function snapLabel(mode: SnapResult["mode"]) {
   return "";
 }
 
-export function CadCanvas() {
+export function CadCanvas({ commandHost, onCatalogPlace, linePreset, onLinearPlace, cut }: {
+  cut?: StoreyCut;
+  commandHost?: HTMLElement | null;
+  onCatalogPlace?: (point: Vec2, entity?: CadEntity) => void;
+  linePreset?: LinearCatalogSelection | null;
+  onLinearPlace?: (preset: LinearCatalogSelection, start: Vec2, end: Vec2) => void;
+}) {
   const store = useProjectStore();
   const {
     entities,
@@ -130,7 +144,6 @@ export function CadCanvas() {
     planReference,
     setSelectedIds,
     toggleSelectedId,
-    addEntity,
     moveEntities,
     deleteSelected,
     duplicateSelected,
@@ -150,14 +163,20 @@ export function CadCanvas() {
   const [drag, setDrag] = useState<DragState>(null);
 
   const layerMap = useMemo(() => new Map(layers.map(layer => [layer.id, layer])), [layers]);
+  function addEntity(entity: CadEntity, label: string) {
+    if (!cut) return store.addEntity(entity, label);
+    const item = onStorey(entity, cut, layerMap.get(entity.layerId), entity.kind === "building" ? cut.base : cut.floor);
+    if (item.kind === "wall") item.height = Math.min(item.height, cut.ceiling - cut.floor);
+    store.addEntity(item, label);
+  }
   const visibleEntities = useMemo(
     () => {
-      const layerOrder = new Map(layers.map((layer, index) => [layer.id, index]));
-      return entities
-        .filter(entity => entity.visible && layerMap.get(entity.layerId)?.visible !== false)
-        .sort((a, b) => (layerOrder.get(a.layerId) ?? 0) - (layerOrder.get(b.layerId) ?? 0));
-    },
-    [entities, layerMap, layers]
+      const order = new Map(layers.map((layer, i) => [layer.id, i]));
+      const rank = (e: CadEntity) => e.metadata?.objectType === "property-boundary" ? 0 : e.metadata?.massing ? 1 : 2;
+      return storeyEntities(entities, layers, cut)
+        .sort((a,b) => rank(a) - rank(b) ||
+          (order.get(a.layerId) ?? 0) - (order.get(b.layerId) ?? 0));
+    }, [entities, layers, cut]
   );
 
   const moveDelta = drag?.type === "move"
@@ -214,7 +233,7 @@ export function CadCanvas() {
   function getDrawingSnap(raw: Vec2, excludeIds: string[] = []) {
     const snapped = getSnapped(raw, excludeIds);
     const origin = draftPoints.at(-1);
-    const supportsOrtho = ["line", "polyline", "polygon", "wall", "fence", "hedge", "path", "dimension"].includes(activeTool);
+    const supportsOrtho = ["line", "polyline", "polygon", "wall", "wall-chain", "fence", "hedge", "path", "dimension"].includes(activeTool);
     if (!orthogonalMode || !origin || !supportsOrtho || (snapped.mode !== null && snapped.mode !== "grid")) return snapped;
     return { ...snapped, point: constrainToAngle(snapped.point, origin), mode: null };
   }
@@ -232,22 +251,26 @@ export function CadCanvas() {
 
   function completePolyline() {
     if (draftPoints.length < 2) return;
-    const polygon = activeTool === "polygon";
+    const building = activeTool === "building-outline";
+    const polygon = activeTool === "polygon" || building;
+    const wall = activeTool === "wall-chain";
     if (polygon && draftPoints.length < 3) return;
     const id = makeId(polygon ? "polygon" : "polyline");
     const shape = polygon ? "polygon" : "polyline";
     const draftEntity: CadEntity = {
       id,
-      kind: polygon ? "surface" : "path",
+      kind: building ? "building" : wall ? "wall" : polygon ? "surface" : "path",
       shape,
-      name: polygon ? "Neues Polygon" : "Neue Polylinie",
+      name: building ? "Freier Gebäudegrundriss" : wall ? "Neue Wandkette" : polygon ? "Neues Polygon" : "Neue Polylinie",
       points: draftPoints,
       position: { x: 0, y: 0 },
-      width: polygon ? Math.max(...draftPoints.map(point => point.x)) - Math.min(...draftPoints.map(point => point.x)) : 0.18,
+      width: wall ? .25 : polygon ? Math.max(...draftPoints.map(point => point.x)) - Math.min(...draftPoints.map(point => point.x)) : 0.18,
       depth: polygon ? Math.max(...draftPoints.map(point => point.y)) - Math.min(...draftPoints.map(point => point.y)) : polylineLength(draftPoints),
-      height: polygon ? 0.08 : 0.05,
+      height: building ? 3 : wall ? 3 : polygon ? 0.08 : 0.05,
       rotation: 0,
-      layerId: activeLayerId,
+      layerId: (wall || building) && layers.some(l => l.id === "layer-building" && l.visible && !l.locked) ? "layer-building" : activeLayerId,
+      ...(building ? { materialId: "mat-concrete", metadata: { objectType: "custom-building", roofStyle: "flat" } } : {}),
+      ...(wall ? { strokeWidth: .25, materialId: "mat-concrete", metadata: { objectType: "wall" } } : {}),
       fillColor: polygon ? "#9f7658" : undefined,
       strokeColor: "#5f1526",
       strokeWidth: polygon ? 0.05 : 0.18,
@@ -255,8 +278,9 @@ export function CadCanvas() {
       visible: true,
       locked: false
     };
-    addEntity({ ...draftEntity, position: entityCenter(draftEntity) }, polygon ? "Polygon erstellt" : "Polylinie erstellt");
+    addEntity({ ...draftEntity, position: entityCenter(draftEntity) }, building ? "Gebäudegrundriss erstellt" : wall ? "Wandkette erstellt" : polygon ? "Polygon erstellt" : "Polylinie erstellt");
     setDraftPoints([]);
+    if (building || wall) store.setTool("select");
   }
 
   function createFromPoint(point: Vec2) {
@@ -282,7 +306,7 @@ export function CadCanvas() {
       return;
     }
 
-    if (activeTool === "polyline" || activeTool === "polygon") {
+    if (activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") {
       setDraftPoints(current => [...current, point]);
       return;
     }
@@ -295,6 +319,12 @@ export function CadCanvas() {
     if (distance(first, point) < 0.02) return;
     const midpoint = { x: (first.x + point.x) / 2, y: (first.y + point.y) / 2 };
     const segmentLength = distance(first, point);
+
+    if (activeTool === "line" && linePreset && onLinearPlace) {
+      onLinearPlace(linePreset, first, point);
+      setDraftPoints([]);
+      return;
+    }
 
     if (activeTool === "line" || activeTool === "dimension" || activeTool === "path") {
       const isDimension = activeTool === "dimension";
@@ -345,7 +375,7 @@ export function CadCanvas() {
         position: midpoint,
         width: isFence ? .1 : isHedge ? .55 : .25,
         depth: segmentLength,
-        height: isFence ? 1.3 : isHedge ? 1.5 : 1,
+        height: isFence ? 1.3 : isHedge ? 1.5 : 3,
         rotation: 0,
         layerId: isHedge && layers.some(layer => layer.id === "layer-planting")
           ? "layer-planting"
@@ -462,6 +492,10 @@ export function CadCanvas() {
     setCursorWorld(snapped.point);
     setCurrentSnap(snapped);
 
+    if (activeTool === "catalog-place" && event.button !== 1) {
+      onCatalogPlace?.(snapped.point);
+      return;
+    }
     if (activeTool === "pan" || event.button === 1) {
       setDrag({ type: "pan", startSvg: svgPoint, currentSvg: svgPoint, originPan: pan });
       return;
@@ -477,7 +511,7 @@ export function CadCanvas() {
       return;
     }
 
-    if (["line", "polyline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
+    if (["line", "polyline", "wall-chain", "building-outline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
       createFromPoint(snapped.point);
     }
   }
@@ -490,11 +524,15 @@ export function CadCanvas() {
     const layer = layerMap.get(entity.layerId);
     const isLocked = entity.locked || layer?.locked;
 
+    if (activeTool === "catalog-place") {
+      if (!isLocked) onCatalogPlace?.(getDrawingSnap(raw).point, entity);
+      return;
+    }
     if (activeTool === "freehand") {
       setDrag({ type: "freehand", points: [raw] });
       return;
     }
-    if (["line", "polyline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
+    if (["line", "polyline", "wall-chain", "building-outline", "rectangle", "rounded", "circle", "ellipse", "polygon", "triangle", "pentagon", "hexagon", "star", "wall", "fence", "hedge", "path", "terrace", "bed", "water", "pool", "stairs", "plant", "dimension"].includes(activeTool)) {
       createFromPoint(getDrawingSnap(raw).point);
       return;
     }
@@ -608,6 +646,7 @@ export function CadCanvas() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") return;
       const modifier = event.ctrlKey || event.metaKey;
@@ -642,7 +681,7 @@ export function CadCanvas() {
         setDraftPoints([]);
         setDrag(null);
         setSelectedIds([]);
-      } else if (event.key === "Enter" && (activeTool === "polyline" || activeTool === "polygon")) {
+      } else if (event.key === "Enter" && (activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline")) {
         completePolyline();
       }
     }
@@ -653,7 +692,7 @@ export function CadCanvas() {
   useEffect(() => {
     setDraftPoints([]);
     setDrag(null);
-  }, [activeTool]);
+  }, [activeTool, linePreset?.id, linePreset?.kind]);
 
   const previewPoint = currentSnap.point;
   const firstDraft = draftPoints[0];
@@ -704,11 +743,9 @@ export function CadCanvas() {
       const width = entity.width * BASE_SCALE;
       const depth = Math.max(.12, entity.depth) * BASE_SCALE;
       const objectType = String(entity.metadata?.objectType ?? "opening");
-      const hingeRight = entity.metadata?.hingeSide === "right";
-      const openAngle = Math.min(120, Math.max(0, Number(entity.metadata?.openAngle ?? 90)));
-      const angleRadians = openAngle * Math.PI / 180;
-      const doorEndX = -width / 2 + Math.cos(angleRadians) * width;
-      const doorEndY = Math.sin(angleRadians) * width;
+      const swing = doorSwing(entity);
+      const { angle: openAngle } = swing;
+      const leaf = swing.span * BASE_SCALE;
       return (
         <g
           key={entity.id}
@@ -735,9 +772,9 @@ export function CadCanvas() {
             </>
           )}
           {objectType === "door" && (
-            <g transform={hingeRight ? "scale(-1 1)" : undefined}>
-              <line x1={-width / 2} y1={0} x2={doorEndX} y2={doorEndY} stroke="#6d3c2d" strokeWidth={3 / zoom} />
-              {openAngle > 0 && <path d={`M ${width / 2} 0 A ${width} ${width} 0 0 1 ${doorEndX} ${doorEndY}`} fill="none" stroke="#a47b68" strokeWidth={1.2 / zoom} strokeDasharray={`${5 / zoom} ${4 / zoom}`} />}
+            <g data-open-angle={openAngle}>
+              <line x1={swing.x*BASE_SCALE} y1={swing.z*BASE_SCALE} x2={swing.endX*BASE_SCALE} y2={swing.endZ*BASE_SCALE} stroke="#6d3c2d" strokeWidth={3 / zoom} />
+              {openAngle > 0 && <path d={`M ${-swing.x*BASE_SCALE} ${swing.z*BASE_SCALE} A ${leaf} ${leaf} 0 0 ${swing.radians>0?1:0} ${swing.endX*BASE_SCALE} ${swing.endZ*BASE_SCALE}`} fill="none" stroke="#a47b68" strokeWidth={1.2 / zoom} strokeDasharray={`${5 / zoom} ${4 / zoom}`} />}
             </g>
           )}
           {objectType === "gate" && (
@@ -816,7 +853,11 @@ export function CadCanvas() {
       const points = entity.points.map(point => `${point.x * BASE_SCALE},${point.y * BASE_SCALE}`).join(" ");
       return (
         <g key={entity.id} data-layer-id={entity.layerId} data-layer-printable={printable ? "true" : "false"} onPointerDown={event => handleEntityPointerDown(event, entity)} className={locked ? "cadEntity locked" : "cadEntity"}>
-          <polygon points={points} fill={fill} fillOpacity={opacity * .72} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dashArray(entity.linePattern, zoom)} />
+          {balconyPlans(entity).map(({index,corners,settings})=>
+            <polygon key={index} data-balcony-face={index} points={corners.map(p=>`${p.x*BASE_SCALE},${p.y*BASE_SCALE}`).join(" ")}
+              fill="#c6ab83" fillOpacity={.54*opacity} stroke={stroke} strokeWidth={1.8/zoom}
+              strokeDasharray={settings.rail==="open"?`${6/zoom} ${3/zoom}`:undefined} />)}
+          <polygon points={points} fill={fill} fillOpacity={opacity * (cut && entity.metadata?.massing ? .16 : .72)} stroke={stroke} strokeWidth={cut && entity.metadata?.massing ? Math.max(strokeWidth,.18*BASE_SCALE) : strokeWidth} strokeDasharray={dashArray(entity.linePattern, zoom)} />
           <text x={entity.position.x * BASE_SCALE} y={entity.position.y * BASE_SCALE + 4 / zoom} textAnchor="middle" fontSize={12 / zoom} fill="#2f0c16">{entity.name}</text>
           {showDimensions && <DimensionLabel point={entity.position} text={`${roundMetric(entity.width)} × ${roundMetric(entity.depth)} m`} zoom={zoom} />}
           {selected && entity.points.map((point, index) => <circle key={index} cx={point.x * BASE_SCALE} cy={point.y * BASE_SCALE} r={5 / zoom} fill="#fff5e8" stroke="#7b1c31" strokeWidth={2 / zoom} />)}
@@ -936,22 +977,15 @@ export function CadCanvas() {
 
   return (
     <section className="viewportCard cadViewport">
-      <div className="viewportTitle">
-        <strong>2D CAD PROFESSIONAL · DETAILTOOLS</strong>
-        <span>{TOOL_HELP[activeTool]}</span>
-      </div>
-      <div className="cadHud cadHudRight">
-        <span>Zoom {Math.round(zoom * 100)} %</span>
-        <span>Layer {activeLayer?.name ?? "–"}</span>
-        <span>Höhe {(activeLayer?.elevation ?? 0) >= 0 ? "+" : "−"}{Math.abs(activeLayer?.elevation ?? 0).toFixed(2)} m</span>
-      </div>
-      {(activeTool === "polyline" || activeTool === "polygon") && draftPoints.length >= 2 && (
-        <div className="draftActions">
-          <button type="button" disabled={activeTool === "polygon" && draftPoints.length < 3} onClick={completePolyline}>✓ {activeTool === "polygon" ? "Polygon" : "Polylinie"} fertig</button>
+      {commandHost && createPortal(<div className="cadCommands">
+        <span className="commandHint">{TOOL_HELP[activeTool]}</span>
+        <span>Zoom {Math.round(zoom * 100)} % · {activeLayer?.name} · X {cursorWorld.x.toFixed(2)} / Y {cursorWorld.y.toFixed(2)} m</span>
+        {(activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") && draftPoints.length >= 1 && <>
+          <button type="button" disabled={draftPoints.length < (activeTool === "polygon" || activeTool === "building-outline" ? 3 : 2)} onClick={completePolyline}>✓ {activeTool === "building-outline" ? "Grundriss" : activeTool === "wall-chain" ? "Wand" : activeTool === "polygon" ? "Polygon" : "Polylinie"} fertig</button>
           <button type="button" onClick={() => setDraftPoints(current => current.slice(0, -1))}>Punkt zurück</button>
           <button type="button" onClick={() => setDraftPoints([])}>Abbrechen</button>
-        </div>
-      )}
+        </>}
+      </div>, commandHost)}
       <svg
         data-algreen-cad-canvas="true"
         className={`cadCanvas tool-${activeTool}`}
@@ -994,10 +1028,10 @@ export function CadCanvas() {
 
           {draftPoints.length > 0 && (
             <g className="draftGeometry">
-              {(activeTool === "polyline" || activeTool === "polygon") ? (
+              {(activeTool === "polyline" || activeTool === "polygon" || activeTool === "wall-chain" || activeTool === "building-outline") ? (
                 <polyline
                   points={[...draftPoints, previewPoint].map(point => `${point.x * BASE_SCALE},${point.y * BASE_SCALE}`).join(" ")}
-                  fill={activeTool === "polygon" ? "rgba(159,118,88,.16)" : "none"}
+                  fill={activeTool === "polygon" || activeTool === "building-outline" ? "rgba(159,118,88,.16)" : "none"}
                   stroke="#d4823b"
                   strokeWidth={2.5 / zoom}
                   strokeDasharray={`${8 / zoom} ${5 / zoom}`}
@@ -1089,16 +1123,6 @@ export function CadCanvas() {
           )}
         </g>
       </svg>
-      <div className="cadStatusbar">
-        <span>X {cursorWorld.x.toFixed(2)} m</span>
-        <span>Y {cursorWorld.y.toFixed(2)} m</span>
-        <span>{snapEnabled ? `SNAP ${currentSnap.mode?.toUpperCase() ?? "BEREIT"}` : "SNAP AUS"}</span>
-        <span>{gridVisible ? `RASTER ${gridSize} m` : "RASTER AUS"}</span>
-        <span className={orthogonalMode ? "statusOn" : ""}>{orthogonalMode ? "ORTHO 45°" : "ORTHO AUS"}</span>
-        <span>{selectedIds.length} gewählt</span>
-        <span className={canUndo ? "statusOn" : ""}>UNDO</span>
-        <span className={canRedo ? "statusOn" : ""}>REDO</span>
-      </div>
     </section>
   );
 }

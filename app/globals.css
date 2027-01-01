@@ -383,6 +383,192 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .studioModules button,.studioModules a{min-height:44px;font-weight:800;font-size:12px;padding:8px 14px}
 .studioModules a{display:inline-flex;align-items:center;border:1px solid #813347;border-radius:9px;color:#f8e9e5;background:linear-gradient(#541022,#300713);text-decoration:none}
 .studioModules a:hover{border-color:#d49979}
+
+/* Workspaces keep tools contextual instead of stacking every panel in the sidebar. */
+.workspaceNav{display:flex;flex-wrap:wrap;gap:5px;padding:8px;background:#310711;border:1px solid #783247;border-radius:12px;flex-shrink:0}
+.workspaceNav button,.architectureTabs button{border:1px solid #ad8791;border-radius:8px;padding:8px 10px;font-weight:700;font-size:12px;background:#fff8f5;color:#582034;min-height:36px}
+.workspaceNav button{flex:1 0 auto;background:#501124;border-color:#873b52;color:#fbece7}
+.workspaceNav button[aria-pressed=true],.architectureTabs button[aria-pressed=true]{background:#922a46;border-color:#dba181;color:white}
+.workspacePanels>div:not([hidden]){display:flex;flex-direction:column;gap:12px}
+.architectureStudio{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:var(--shadow);min-width:0}
+.architectureStudio h4{margin:18px 0 8px;color:#68162b;font-size:13px}
+.architectureStudio label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:650;color:#603244;margin:8px 0}
+.architectureStudio select,.architectureStudio input{width:100%;min-width:0;border:1px solid #cdb3bb;border-radius:7px;padding:8px;background:white;color:#31121c}
+.architectureStudio input[type=color]{height:36px;padding:3px}
+.architectureStudio fieldset{margin:0;padding:8px;border:1px solid #dfccd1;border-radius:9px;min-width:0}
+.architectureStudio legend{font-weight:750;font-size:12px;padding:0 4px;overflow-wrap:anywhere}
+.architectureTabs{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0}
+.architectureTabs button{flex:1;padding:6px 5px}
+.architectureFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}
+.architecturePrimary{width:100%;background:#771c31;color:white;border:1px solid #a34a62;border-radius:8px;min-height:40px;font-weight:750;padding:8px}
+.architectureSecondary{width:100%;background:#fff8f5;color:#68162b;border:1px solid #c8a9b2;border-radius:8px;min-height:38px;font-weight:700;padding:8px;margin-top:6px}
+.architectureCoordinates summary{cursor:pointer;font-size:12px;color:#68162b;padding:5px 0}
+.studioMore{position:relative;font-size:12px;color:#f8e9e5}
+.studioMore summary{cursor:pointer;list-style-position:inside;border:1px solid #813347;border-radius:9px;padding:8px 10px;background:#440a17;white-space:nowrap;min-height:34px}
+.studioMore>div{position:absolute;top:100%;right:0;z-index:60;display:grid;grid-template-columns:repeat(2,max-content);gap:5px;background:#360711;padding:8px;border:1px solid #813347;border-radius:9px;box-shadow:var(--shadow)}
+.studioMore:not([open])>div{display:none}
+@media(max-width:1120px){.topActions,.cadControlRow{overflow:visible;flex-wrap:wrap}.studioMore>div{right:auto;left:0}}
+@media(max-width:760px){.leftColumn{order:0}.workspacePanels{max-height:42vh;overflow:auto}.studioMore>div{grid-template-columns:repeat(2,minmax(0,1fr));width:220px}.topbar{position:relative;max-height:none;overflow:visible}.topActions,.cadControlRow{overflow:visible}.architectureStudio{padding:12px}}
+
+/* All studio navigation stays above the drawing. Panels float below the ribbon. */
+.studio [hidden]{display:none!important}
+.studio{height:100dvh;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.studioRibbon{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;position:relative;top:auto;min-height:0;min-width:0;padding:6px 12px;gap:4px;max-height:none;overflow:visible;z-index:50;background:#35101c;box-shadow:none}
+.studioRibbon .brandLogo span{display:none}
+.studioRibbon .brandLogo strong{font-size:15px;white-space:nowrap}
+.studioRibbon .studioFeedback{font-size:13px}
+.studioRibbon .viewSwitch{flex-wrap:nowrap;justify-content:start}
+.studioRibbon .ribbonHeading button,.studioRibbon .ribbonTabs button,.studioRibbon .ribbonTools button,.studioRibbon .massingTools button,.studioRibbon .massingSelection button,.studioRibbon .canvasCommands button{font-size:13px;line-height:1.2;font-weight:550;min-height:32px;white-space:nowrap;box-shadow:none;background:transparent;border:1px solid transparent;border-radius:6px;padding:5px 8px}
+.studioRibbon button[aria-pressed=true]:not(:disabled),.studioRibbon .ribbonTabs button.active,.studioRibbon .finishContour:not(:disabled){background:#ffe0bf;border-color:#ffe0bf;color:#36151c}
+.studioRibbon button:hover:not(:disabled):not([aria-pressed=true]):not(.finishContour){background-color:#61273a}
+.studioRibbon button[aria-pressed=true]:hover:not(:disabled),.studioRibbon .finishContour:hover:not(:disabled){background:#fff1df;color:#36151c}
+.studioRibbon button:focus-visible,.studioRibbon select:focus-visible,.studioRibbon input:focus-visible{outline:2px solid #65dfba;outline-offset:-2px}
+.studioRibbon .ribbonTabs,.studioRibbon .ribbonTools,.studioRibbon .massingTools,.studioRibbon .massingSelection,.studioRibbon .canvasCommands,.studioRibbon .ribbonStatus{margin:0;padding:0;min-width:0;max-width:100%;width:100%;display:flex;align-items:center;gap:4px;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#ad7182 transparent;overscroll-behavior-x:contain;flex-wrap:nowrap}
+.studioRibbon .canvasCommands:empty{display:none}
+.studioRibbon .walkSteps{display:flex;gap:4px}
+.studioRibbon .canvasCommands .walkSteps button{min-width:44px;min-height:44px;background:#175748;border-color:#76c0a3;color:#f7fff5;touch-action:manipulation}
+.studioRibbon .canvasCommands .walkSteps button[aria-label]{font-size:20px;line-height:1}
+.studioRibbon .exactEdge,.studioRibbon .exactEdge label{display:flex;align-items:center;gap:5px}
+.studioRibbon .exactEdge{order:-2;flex:none;color:#b1ecd7}
+.studioRibbon .exactEdge label{font-size:14px}
+.studioRibbon .exactEdge input{box-sizing:border-box;font:inherit;font-variant-numeric:tabular-nums;width:72px;min-width:0;height:32px;border-radius:6px;border:1px solid #87b6a8;background:#fff9f3;color:#36151c;padding:3px 6px}
+.studioRibbon .exactEdge button[type=submit]:enabled{background:#166a55;color:#fff}
+.studioRibbon .canvasCommands button.preciseToggle{color:#abf2dc;border-color:#629788}
+@media(max-width:980px){
+  .studioRibbon .exactEdge input{font-size:16px;width:62px;height:38px}
+  .studioRibbon .exactEdge span{display:none}
+  .studioRibbon .massingDraftBar .finishContour{order:-1}
+}
+.studioRibbon .ribbonTools{border-top:1px solid #704051;padding-top:4px}
+.studioRibbon .ribbonTools>*,.studioRibbon .toolGroup,.studioRibbon .massingTools>*,.studioRibbon .massingSelection>*,.studioRibbon .ribbonStatus>*,.studioRibbon .cadControlRow{flex:none}
+.studioRibbon .toolGroup,.studioRibbon .cadControlRow,.viewCommands{display:flex;align-items:center;flex-wrap:nowrap;gap:3px;padding:0 6px 0 0;border-right:1px solid #794354}
+.studioRibbon .ribbonTools .toolGroup button{display:inline-flex;align-items:center;gap:5px;padding-inline:6px}
+.studioRibbon .studioToolIcon{flex:none;color:#f1c59f}
+.studioRibbon button[aria-pressed=true] .studioToolIcon{color:#36151c}
+.studioRibbon .ribbonStatus button:first-child{color:#bcf4e3;background:#175748;border-color:#76c0a3;min-height:34px}
+.studioRibbon .cadControlRow{margin-left:auto;border:0;padding:0}
+.studioRibbon .massingTools{border:0}
+.studioRibbon .massingQuickPlace{margin-top:0}
+.studioRibbon .storeyPicker select{font-weight:600;max-width:162px}
+.studioRibbon .massingTools .storeyPicker select:not(:has(option[value=""]:checked)){background:#175748;border-color:#76c0a3;color:#f7fff5}
+.studioRibbon .floorDatum{font-size:13px;color:#a6e2ca;font-variant-numeric:tabular-nums;padding-inline:5px}
+.studioRibbon .massingQuickPlace select{width:175px}
+.studioRibbon .massingSelection{padding-top:4px;border-top:1px solid #704051}
+.studioRibbon .massingSelection strong{color:#f4dac8;font-size:13px;font-weight:600}
+.studioRibbon .massingSelection .faceActions{order:-2}
+.studioRibbon .massingSelection .faceActions select{max-width:215px;background:#175748;border-color:#76c0a3;color:#f7fff5}
+.studioRibbon .ribbonStatus[role=alert]{white-space:normal;color:#ffe0bf;line-height:1.25}
+.studioRibbon .massingSelection input[type=color]{width:36px}
+.studioRibbon .massingTools select,.studioRibbon .massingTools input,.studioRibbon .massingSelection select,.studioRibbon .massingSelection input:not([type=checkbox]){background:#481e2a;border-color:#875263;min-height:32px;font-size:13px}
+.studioRibbon .cadControlRow .toggleOn{background:#603243;color:#ffe0bc}
+.studioRibbon .layerSelect{font-size:12px}
+.studioRibbon .massingDraftBar,.studioRibbon .cadCommands{position:static;display:flex;align-items:center;justify-content:flex-start;gap:6px;font-size:13px;min-height:32px;background:transparent;color:#ffe7d7;padding:0;white-space:nowrap;flex:1 0 auto;flex-wrap:nowrap}
+.studioRibbon .canvasCommands{border-top:1px solid #704051}
+.studioRibbon .viewCommands{margin-left:auto;border:0}
+.studioRibbon .massingDraftBar .gardenView{background:#175748;border-color:#76c0a3;color:#f7fff5}
+.studioRibbon .massingDraftBar select{font:inherit;background:#481e2a;border:1px solid #875263;min-height:34px;border-radius:6px;color:#fff4ea;padding:4px 6px}
+@media(pointer:coarse){.studioRibbon .massingDraftBar select{min-height:44px;font-size:16px}}
+.studioRibbon .canvasCommands output{font-variant-numeric:tabular-nums;color:#8ce5c5}
+.studioRibbon .cadCommands .commandHint{margin-right:auto}
+.studioRibbon .ribbonPanel{inset-inline:0;width:100%;border-radius:0 0 12px 12px;max-height:min(62dvh,calc(100dvh - 100% - 8px));padding:12px max(16px,calc((100% - 980px)/2))}
+.studioRibbon .ribbonPanelHeading{position:sticky;top:-12px;background:var(--panel);padding:4px 0;z-index:5}
+.studioRibbon .ribbonPanel .linePurposeSelect{color:var(--text);margin:10px 0}
+.studio .studioGrid{padding:0}
+.studioGrid .viewportCard{border:0;border-radius:0;box-shadow:none}
+.threeViewport.drawing canvas,.threeViewport.drawing canvas:active{cursor:crosshair}
+.threeViewport.moving canvas{cursor:move}
+.studioGrid .elevationCard .viewportTitle,.studioGrid .elevationBadge{display:none}
+.studioGrid .elevationViewport{min-height:0;height:100%}
+@media(min-width:1420px){
+  .studioRibbon{grid-template-columns:max-content minmax(0,1fr);column-gap:16px}
+  .studioRibbon>*{grid-column:1/-1}
+  .studioRibbon .ribbonHeading{grid-column:1}
+  .studioRibbon .ribbonTabs{grid-column:2;justify-content:flex-start}
+}
+@media(max-width:980px){
+  .studioRibbon .ribbonTools .toolGroup:nth-child(2){order:-1}
+  .studioRibbon .toolGroup .studioToolIcon{width:15px;height:15px}
+  .studioRibbon :is(.ribbonTabs,.ribbonTools,.canvasCommands,.massingTools,.massingSelection){scrollbar-width:none;padding-inline-end:16px;scroll-padding-inline:16px}
+  .studioRibbon .ribbonTools .toolGroup button{padding-inline:5px;gap:4px}
+  .studioRibbon .ribbonTools,.studioRibbon .ribbonTabs{gap:2px}
+  .studioRibbon .toolGroup{gap:2px}
+  .studioRibbon .studioFeedback{display:none}
+  .studioRibbon .studioFeedback:has(.persistence-error){position:absolute;display:block;top:100%;background:#480415;max-width:90vw}
+  .studioRibbon .ribbonHeading .brandLogo>div+div{display:none}
+  .studioRibbon .ribbonHeading .viewSwitch{overflow-x:auto}
+  .studioRibbon .ribbonHeading .brandLogo{min-width:34px}
+  .studioRibbon .ribbonPanel{inset-inline:0;width:100%;padding:10px}
+  .studioRibbon .massingTools input,.studioRibbon .massingTools select,.studioRibbon .massingSelection input[type=number]{font-size:16px}
+  .studioRibbon .ribbonTools button,.studioRibbon .ribbonTabs button,.studioRibbon .canvasCommands button,.studioRibbon .massingSelection button,.studioRibbon .massingTools button{min-height:38px}
+}
+@media(max-height:520px){
+  .studioRibbon{gap:1px;padding-block:2px}
+  .studioRibbon .ribbonTools,.studioRibbon .massingSelection{padding-top:1px}
+  .studioRibbon :is(.ribbonTools,.ribbonTabs,.canvasCommands,.massingSelection,.massingTools) button{min-height:29px;padding-block:3px}
+  .studioRibbon .ribbonHeading .brandLeaf{width:30px;height:30px;flex-basis:30px}
+  .studioRibbon .viewSwitch{min-height:30px}
+  .studioRibbon .ribbonPanel{position:fixed;inset:0;max-height:100dvh}
+}
+.ribbonHeading,.ribbonTabs,.ribbonTools,.ribbonTools .cadControlRow,.ribbonStatus{display:flex;align-items:center;gap:6px;min-width:0}
+.ribbonHeading{justify-content:space-between;gap:12px}
+.ribbonHeading .brandLogo{min-width:0;border:0;padding:0}
+.ribbonHeading .brandLeaf{width:36px;height:36px;flex-basis:36px;font-size:22px;border-radius:10px}
+.ribbonHeading .viewSwitch{display:flex;flex-direction:row;min-width:0;margin:0;gap:4px}
+.ribbonHeading .studioFeedback{margin:0;padding:0;display:block}
+.ribbonTabs,.ribbonTools{margin-top:7px;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px;white-space:nowrap}
+.ribbonTabs button,.ribbonTools button,.ribbonHeading button{flex:0 0 auto;min-height:32px;padding:5px 9px}
+.ribbonTabs button[aria-expanded=true]{border-bottom:3px solid #f3c49e}
+.ribbonTools .cadControlRow{flex:0 0 auto;border-left:1px solid #813347;padding-left:8px;flex-wrap:nowrap}
+.ribbonTools .layerSelect{white-space:nowrap}
+.ribbonTools .fileActions>div{position:static}
+.ribbonStatus{flex-wrap:wrap;font-size:13px;color:#ffe1c1;padding-top:5px}
+.ribbonPanel{position:absolute;top:100%;left:12px;width:min(920px,calc(100% - 24px));max-height: min(60dvh,650px);overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:0 0 14px 14px;padding:12px;box-shadow:0 16px 35px #22040b66}
+.ribbonPanelHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.ribbonPanel button{color:var(--text);background:var(--panel-2);border:1px solid var(--line);box-shadow:none}
+.ribbonPanel button:hover:not(:disabled){background:#f1dfe2;border-color:#a96779}
+.ribbonPanel .inspector{height:auto;overflow:visible;scrollbar-gutter:auto}
+.ribbonPanel .architectureStudio{box-shadow:none}
+.ribbonToolList,.catalogTabs,.catalogFilters{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px}
+.catalogTabs button[aria-pressed=true]{background:#681b30;color:white}
+.catalogFilters label{display:grid;gap:3px;font-size:12px;font-weight:650;flex:1 1 150px}
+.catalogFilters input,.catalogFilters select{width:100%;min-width:0;padding:8px;border:1px solid var(--line);border-radius:7px;background:white;color:var(--text)}
+.catalogHint{font-size:13px;color:var(--muted)}
+.catalogResults{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:7px}
+.catalogResults button{display:flex;align-items:center;gap:8px;text-align:left;padding:9px;min-width:0;border-radius:8px}
+.catalogResults button>span:nth-child(2){flex:1;min-width:0}
+.catalogResults strong,.catalogResults small{display:block;overflow-wrap:anywhere}
+.catalogResults small{color:var(--muted)}
+.studioGrid{display:block;height:100%;min-height:0;padding:8px;overflow:hidden}
+.studioGrid .workspace{height:100%;min-height:0;overflow:hidden}
+.studioGrid .workspace.view-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.studioGrid .viewportCard,.studioGrid .cadCanvas,.studioGrid .threeViewport{min-height:0}
+.massingRibbon{margin-top:7px;overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
+.massingTools,.massingSelection{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.massingTools{width:max-content;border-left:3px solid #e2a883;padding-left:8px}
+.massingTools button{min-height:36px;padding:5px 10px}
+.massingTools label,.massingSelection label{display:flex;align-items:center;gap:4px;font-size:12px;color:#ffe1c1;white-space:nowrap}
+.massingTools input,.massingSelection input:not([type=checkbox]),.massingSelection select{min-height:32px;border:1px solid #b77965;border-radius:6px;background:#440a17;color:#fff4ea;padding:4px 6px}
+.massingTools select{min-height:34px;border:1px solid #b77965;border-radius:6px;background:#440a17;color:#fff4ea;padding:4px 6px}
+.massingTools input,.massingSelection input[type=number]{width:70px}
+.massingSelection{overflow-x:auto;margin-top:6px;padding:5px 0;color:#ffe1c1}
+.massingQuickPlace{display:flex;align-items:center;gap:8px;margin-top:5px;color:#ffe1c1;font-size:12px;overflow-x:auto}
+.massingQuickPlace label{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.massingQuickPlace select{min-height:34px;max-width:260px;background:#440a17;color:#fff4ea;border:1px solid #b77965;border-radius:6px;padding:4px 6px}
+.cadCanvas.tool-catalog-place{cursor:crosshair}
+.linePurposeSelect{display:flex;align-items:center;gap:6px;flex:0 0 auto;font-size:12px;color:#ffe1c1;font-weight:650}
+.linePurposeSelect select{max-width:230px;min-height:32px;border:1px solid #d49979;border-radius:7px;background:#440a17;color:#fff4ea;padding:4px 7px}
+@media(max-width:760px){
+  html,body{height:100%;overflow:hidden}
+  .studioRibbon{padding:6px 8px}
+  .ribbonHeading .brandLogo{border:0;padding:0}
+  .ribbonHeading .studioFeedback{display:none}
+  .ribbonHeading .viewSwitch{overflow-x:auto}
+  .ribbonHeading .brandLogo strong,.ribbonHeading .brandLogo small{display:none}
+  .ribbonPanel{left:4px;width:calc(100% - 8px);max-height:55dvh;padding:9px}
+  .studioGrid .workspace.view-split{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr))}
+  .studioGrid .viewportCard,.studioGrid .cadCanvas,.studioGrid .threeViewport{height:100%;min-height:0}
+  .catalogResults{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 .structuralWorkspace{width:min(1200px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;border:1px solid #d9c6ca;border-radius:20px;padding:24px;color:var(--text);background:var(--panel)}
 .structuralWorkspace::backdrop{background:rgba(33,3,10,.82)}
 .structuralWorkspaceHeader{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}

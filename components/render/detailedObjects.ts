@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CadEntity } from "@/types/domain";
+import { addDetailedBuilding } from "./detailedBuildings";
 
 const TYPES = new Set(["bench","chair","sofa","lounge-chair","lounger","table","round-table","picnic-table","pergola","carport","pavilion","planter","raised-bed","pool","pond","water-basin","bed","cabinet","shelf","kitchen-island","vanity","bath","shower","toilet","rug","floor-lamp","gable-house","flat-house","garage","gable-roof","steel-beam","steel-column","beam","column","slab","foundation","wall-panel","stairs","shed"]);
 
@@ -8,6 +9,7 @@ const TYPES = new Set(["bench","chair","sofa","lounge-chair","lounger","table","
 export function addDetailedObject(root: THREE.Group, entity: CadEntity, material: THREE.MeshStandardMaterial, selected: boolean) {
   const type = String(entity.metadata?.objectType ?? "");
   if (!TYPES.has(type)) return false;
+  if (addDetailedBuilding(root,entity,material,selected)) return true;
   const w = Math.max(.001,entity.width), d = Math.max(.001,entity.depth), h = Math.max(.001,entity.height);
   const palette = new Map<string,THREE.MeshStandardMaterial>();
   const mat = (color: string, roughness = .8, metalness = 0) => {
@@ -133,22 +135,6 @@ export function addDetailedObject(root: THREE.Group, entity: CadEntity, material
     box(0,.5,0,1,1,1);
   } else if(type==="floor-lamp") {
     disc(0,.025,0,.75,.05,.75,dark());disc(0,.43,0,.08,.84,.08,dark());disc(0,.87,0,.85,.26,.85,cloth());
-  } else if(["gable-house","flat-house","garage","shed"].includes(type)) {
-    const pitched=type==="gable-house"||type==="shed";
-    const wallTop=pitched?.70:.92;
-    box(0,wallTop/2,0,1,wallTop,1);
-    if(pitched) roof(wallTop,1,mat("#754d40",.85));
-    else box(0,.96,0,1,.08,1,dark());
-    // Facade details are representation only, not hosted CAD openings.
-    if(type==="garage") box(0,wallTop*.48,-.501,.82,wallTop*.86,.004,dark());
-    else {
-      box(0,wallTop*.24,-.501,.16,wallTop*.48,.004,dark());
-      for(const x of [-.31,.31]) {
-        box(x,wallTop*.53,-.501,.19,wallTop*.28,.004,dark());
-        box(x,wallTop*.53,-.504,.166,wallTop*.245,.003,glass());
-        box(x,wallTop*.53,-.507,.012,wallTop*.245,.002,dark());
-      }
-    }
   } else if(type==="stairs") {
     const steps=Math.max(2,Math.min(32,Math.ceil(h/.18)));
     for(let i=0;i<steps;i++){

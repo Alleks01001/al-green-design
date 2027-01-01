@@ -2,18 +2,22 @@
 
 import { useState } from "react";
 import { MATERIAL_CATALOG } from "@/data/materials/catalog";
-import { isStructuralCandidate, uniformBeamForces } from "@/core/platform/preliminaryStatics";
+import { isStructuralCandidate, uniformBeamForces, rectangularBendingCheck } from "@/core/platform/preliminaryStatics";
 import { polylineLength } from "@/core/cad/geometry";
 import type { CadEntity } from "@/types/domain";
 
 export function StructuralOverview({ entity, emptyMessage = "Gebäude, Wand oder Tragwerk im Plan auswählen." }: { entity?: CadEntity; emptyMessage?: string }) {
   const [span,setSpan]=useState("");
   const [load,setLoad]=useState("");
+  const [sectionWidth,setSectionWidth]=useState("");
+  const [sectionDepth,setSectionDepth]=useState("");
+  const [strength,setStrength]=useState("");
   const candidate=entity && isStructuralCandidate(entity);
-  const beam=entity && ["beam","steel-beam"].includes(String(entity.metadata?.objectType));
+  const beam=entity && (["beam","steel-beam"].includes(String(entity.metadata?.objectType)) || entity.metadata?.structuralType === "beam");
   const material=MATERIAL_CATALOG.find(item=>item.id===entity?.materialId);
   const length=entity && (entity.shape==="line" || entity.shape==="polyline") ? polylineLength(entity.points) : entity?.width;
-  const result=beam && span.trim()!=="" && load.trim()!=="" && Number(span)<=entity.width ? uniformBeamForces(Number(span),Number(load)) : null;
+  const result=beam && span.trim()!=="" && load.trim()!=="" && Number(span)<=(length ?? 0) ? uniformBeamForces(Number(span),Number(load)) : null;
+  const bending=result && sectionWidth && sectionDepth && strength ? rectangularBendingCheck(result.momentKNm,Number(sectionWidth),Number(sectionDepth),Number(strength)) : null;
   const number=(v:number)=>v.toLocaleString("de-AT",{maximumFractionDigits:3});
   return <section className="inspectorSection structuralOverview">
     <div className="sectionHeading"><div><span className="eyebrow">VORBEMESSUNG</span><h2>Statik & Tragwerk</h2></div></div>
@@ -27,7 +31,7 @@ export function StructuralOverview({ entity, emptyMessage = "Gebäude, Wand oder
       </div>
       {beam && <>
         <p>Idealisierter Einfeldträger mit zwei gelenkigen Auflagern und gleichmäßig verteilter vertikaler Last.</p>
-        <label className="compactField">Stützweite (m)<input type="number" min="0.001" max={entity.width} step="0.01" value={span} onChange={event=>setSpan(event.target.value)} placeholder="nicht erfasst"/></label>
+        <label className="compactField">Stützweite (m)<input type="number" min="0.001" max={length} step="0.01" value={span} onChange={event=>setSpan(event.target.value)} placeholder="nicht erfasst"/></label>
         <label className="compactField">Gesamtlinienlast inkl. Eigengewicht (kN/m)<input type="number" min="0" step="0.1" value={load} onChange={event=>setLoad(event.target.value)} placeholder="nicht erfasst"/></label>
         {result && <>
           <svg viewBox="0 0 240 86" role="img" aria-label="Schematische Belastung eines Einfeldträgers mit zwei Auflagern und Momentenlinie" className="structuralDiagram">
@@ -40,6 +44,11 @@ export function StructuralOverview({ entity, emptyMessage = "Gebäude, Wand oder
           <div className="metricGrid"><div><span>Auflager je Seite</span><strong>{number(result.reactionKN)} kN</strong></div><div><span>Querkraft max.</span><strong>{number(result.shearKN)} kN</strong></div><div><span>Moment max.</span><strong>{number(result.momentKNm)} kNm</strong></div></div>
         </>}
         {!result && <p className="muted">Gültige Stützweite (max. Modelllänge) und tatsächliche Gesamtlinienlast eingeben, um Schnittgrößen anzuzeigen.</p>}
+        <h3>Überschlag Biegung · Rechteck</h3>
+        <label className="compactField">Querschnittsbreite (mm)<input type="number" min="0.1" value={sectionWidth} onChange={e=>setSectionWidth(e.target.value)}/></label>
+        <label className="compactField">Querschnittshöhe (mm)<input type="number" min="0.1" value={sectionDepth} onChange={e=>setSectionDepth(e.target.value)}/></label>
+        <label className="compactField">Angesetzte Bemessungsfestigkeit (N/mm²)<input type="number" min="0.1" value={strength} onChange={e=>setStrength(e.target.value)}/></label>
+        {bending && <p>Elastische Biegespannung: {number(bending.stressMPa)} N/mm² · Verhältnis zur Eingabe: {number(bending.utilization*100)} %. {bending.utilization>1 ? "Eingabewert überschritten." : "Kein vollständiger Tragfähigkeitsnachweis."}</p>}
       </>}
       <p className="structuralWarning"><strong>Standsicherheit nicht nachgewiesen.</strong> Tragfähigkeit, Lastkombinationen (z. B. Schnee, Wind), Auflager, Materialfestigkeit, Stabilität, Verbindungen und Gründung sind gesondert durch Fachplanung zu prüfen. Keine Ausführungsfreigabe.</p>
     </>}
