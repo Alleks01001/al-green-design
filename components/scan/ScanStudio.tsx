@@ -64,7 +64,8 @@ export default function ScanStudio() {
   const [status, setStatus] = useState('Scan-Modul bereit.');
   const [progress, setProgress] = useState(0);
   const [bridge, setBridge] = useState<LiDARBridgeStatus>(() => ({ available: false, platform: 'web-fallback', message: 'Prüfe Gerät...' }));
-  const [files, setFiles] = useState<string[]>([]);\n  const [mesh, setMesh] = useState<ObjMesh | null>(null);
+  const [files, setFiles] = useState<string[]>([]);
+  const [mesh, setMesh] = useState<ObjMesh | null>(null);
 
   useEffect(() => {
     setBridge(detectLiDARBridge());
