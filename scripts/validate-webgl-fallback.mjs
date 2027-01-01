@@ -440,7 +440,35 @@ try {
     act(()=>current.updateEntity(shell.entity.id,{height:2.1}));
     assert.match(current.openingError,/Öffnung/);
     assert.equal(JSON.stringify(saved.entities),beforeBlocked,"Do not clip a door when lowering the ceiling");
+    const row = () => current.createRectangularArray({rows:1,columns:2,spacingX:9,spacingY:0});
+    act(row);
+    assert.match(current.openingError,/Wand/);
+    assert.equal(JSON.stringify(saved.entities),beforeBlocked,"An array may not pin copies back to the original wall");
     act(()=>current.setSelectedIds([shell.entity.id]));
+    for (const [operation,count] of [
+      [row,1], [()=>current.mirrorSelected("vertical",true),1],
+      [()=>current.offsetSelected(.15),1],
+      [()=>current.createPolarArray({center:{x:10,y:15},count:3,rotateItems:true,totalAngle:360}),2]
+    ]) {
+      act(operation);
+      assert.equal(current.openingError,undefined);
+      assert.equal(saved.selectedIds.length,count);
+      for (const id of saved.selectedIds) {
+        assert.notEqual(id,shell.entity.id);
+        const parts=saved.entities.filter(e=>e.metadata?.hostWallId===id);
+        assert.equal(parts.length,2,"A copied wall needs its own door and window");
+        for(const e of parts){
+          const original=e.metadata.objectType==="door" ? door.entity : win.entity;
+          assert.equal(e.width,original.width);
+          const partBim=saved.bim.find(b=>b.entityId===e.id).custom;
+          assert.equal(partBim.hostWallId,id);
+          assert.equal(partBim.hostWallName,saved.entities.find(b=>b.id===id).name);
+          if (e.metadata.objectType==="door" && e.name.includes("Spiegel")) assert.equal(e.metadata.reverseSwing,true);
+        }
+      }
+      act(()=>current.undo());
+      assert.equal(JSON.stringify(saved.entities),beforeBlocked);
+    }
     act(()=>current.stackStorey());
     const copy=saved.entities.find(e=>e.id===saved.selectedIds[0]);
     const copiedOpenings=saved.entities.filter(e=>e.metadata?.hostWallId===copy.id);
@@ -463,6 +491,21 @@ try {
     act(()=>current.importProjectFile(current.exportProjectFile()));
     assert.deepEqual(saved.entities,geometry);
     assert.equal(saved.entities.filter(e=>e.metadata?.hostWallId===dupe).length,2);
+    const {placeFacadePanel}=require("@/core/cad/facadePanels");
+    const testHost={id:"testHost",kind:"wall",shape:"line",name:"Gartenmauer",layerId:"layer-building",
+      points:[{x:0,y:0},{x:6,y:0}],position:{x:3,y:0},visible:true,width:.3,depth:6,rotation:0,height:3};
+    const panel=placeFacadePanel(testHost,{x:2,y:0},{width:1,height:2,thickness:.1,sill:.2,materialId:"mat-concrete"});
+    act(()=>current.addEntity(testHost));
+    act(()=>current.addEntity(panel));
+    act(()=>current.setSelectedIds([testHost.id]));
+    act(()=>current.mirrorSelected("horizontal",true));
+    const mirrorWall=saved.selectedIds[0];
+    const mirrorPanel=saved.entities.find(e=>e.metadata?.facadeHostId===mirrorWall);
+    assert.notEqual(mirrorPanel.id,panel.id);
+    assert.equal(mirrorPanel.position.y,-panel.position.y);
+    act(()=>current.moveEntities([mirrorWall],{x:3,y:2}));
+    assert.equal(saved.entities.find(e=>e.id===mirrorPanel.id).position.y,2-panel.position.y);
+    assert.deepEqual(saved.entities.find(e=>e.id===panel.id).position,panel.position);
     console.log("Fassade: Öffnungen, Überschneidung, Höhen, Türen je Geschoss, Duplikat, Drehung und Wiederöffnen OK.");
     act(() => { tree.unmount(); }); tree=undefined;
     console.log("3D: Touch, Entwurf, Wandzug, Verschieben, Kurvengriff, Abbruch, Geometrie/BIM, Geschoss und Undo/Redo OK.");

@@ -282,14 +282,23 @@ function editableSelection(project: ProjectState) {
     .filter((entity): entity is CadEntity => Boolean(entity && !entity.locked && !project.layers.find(layer => layer.id === entity.layerId)?.locked));
 }
 
-function withHostedOpenings(source: CadEntity[], all: CadEntity[]) {
-  const ids=new Set(source.map(e=>e.id));
-  return [...source,...all.filter(e=>isHostedOpening(e) && !ids.has(e.id) && ids.has(String(e.metadata?.hostWallId)))];
+function hostId(e: CadEntity) {
+  if (isHostedOpening(e)) return String(e.metadata?.hostWallId);
+  if (e.metadata?.objectType==="facade-panel" && typeof e.metadata.facadeHostId==="string") return e.metadata.facadeHostId;
 }
 
-function copyBimLinks(item: BimProperties, entityId:string, ids:Map<string,string>): BimProperties {
+function withWallParts(source: CadEntity[], all: CadEntity[]) {
+  const ids=new Set(source.map(e=>e.id));
+  return [...source,...all.filter(e=>!ids.has(e.id) && ids.has(hostId(e) ?? ""))];
+}
+
+function copyBimLinks(item: BimProperties, entityId:string, ids:Map<string,string>, names:Map<string,string>): BimProperties {
   const custom={...item.custom};
-  if(typeof custom.hostWallId==="string") custom.hostWallId=ids.get(custom.hostWallId) ?? custom.hostWallId;
+  if(typeof custom.hostWallId==="string") {
+    custom.hostWallId=ids.get(custom.hostWallId) ?? custom.hostWallId;
+    const name=names.get(custom.hostWallId);
+    if(name) custom.hostWallName=name;
+  }
   return {...item,entityId,custom};
 }
 
@@ -319,6 +328,7 @@ function cloneSelectionBatch(
       metadata.blockInstanceId = instanceMap.get(oldInstanceId)!;
     }
     if(typeof metadata.hostWallId==="string") metadata.hostWallId=idMap.get(metadata.hostWallId) ?? metadata.hostWallId;
+    if(typeof metadata.facadeHostId==="string") metadata.facadeHostId=idMap.get(metadata.facadeHostId) ?? metadata.facadeHostId;
     const startId = typeof metadata.connectionStartId === "string" ? metadata.connectionStartId : undefined;
     const endId = typeof metadata.connectionEndId === "string" ? metadata.connectionEndId : undefined;
     if (startId && endId && idMap.has(startId) && idMap.has(endId)) {
@@ -338,11 +348,48 @@ function cloneSelectionBatch(
       locked: false
     };
   });
+  const names=new Map(entities.map(e=>[e.id,e.name]));
   const bimCopies = bim.flatMap(item => {
     const entityId = idMap.get(item.entityId);
-    return entityId ? [copyBimLinks(item,entityId,idMap)] : [];
+    return entityId ? [copyBimLinks(item,entityId,idMap,names)] : [];
   });
   return { entities, bim: bimCopies };
+}
+
+function mirrorWallPart(e: CadEntity): CadEntity {
+  const metadata={...e.metadata};
+  if(metadata.objectType==="facade-panel") metadata.facadeSide= -Number(metadata.facadeSide??1);
+  else if(metadata.objectType==="door") metadata.reverseSwing=!metadata.reverseSwing;
+  return {...e,metadata};
+}
+
+// A batch always moves a host and its dependants together. Only transform
+// the wall: the opening's width, sill and relative offset are not wall offsets.
+function copyWallBatches(current: ProjectState, transforms: {
+  apply: (e: CadEntity)=>CadEntity|null; name: string; mirror?: boolean
+}[]): ProjectState | string {
+  const selected = editableSelection(current);
+  const selectedIds = new Set(selected.map(e=>e.id));
+  const source = withWallParts(selected,current.entities);
+  const dependent = source.filter(e=>hostId(e)!==undefined);
+  if (dependent.some(e=>!selectedIds.has(hostId(e)!)))
+    return "Für diese Kopie die zugehörige Wand mit auswählen. Einzelne Türen und Fenster mit „Duplizieren“ kopieren.";
+  const entities: CadEntity[]=[], bim: BimProperties[]=[], ids:string[]=[];
+  for(const {apply,name,mirror} of transforms) {
+    const copies=cloneSelectionBatch(source,current.bim,e=>{
+      if(hostId(e)===undefined) return apply(e);
+      return mirror ? mirrorWallPart(e) : e;
+    },name);
+    const hosts = new Set(copies.entities.map(e=>e.id));
+    if(copies.entities.some(e=>hostId(e)!==undefined&&!hosts.has(hostId(e)!)))
+      return "Die zugehörige Wand lässt sich mit diesen Maßen nicht kopieren.";
+    entities.push(...copies.entities);
+    bim.push(...copies.bim);
+    ids.push(...copies.entities.filter(e=>hostId(e)===undefined).map(e=>e.id));
+  }
+  if (!ids.length) return "Mit diesen Maßen kann keine Kopie erstellt werden.";
+  return {...current,entities:refreshDynamicConnections([...current.entities,...entities]),
+    bim:[...current.bim,...bim],selectedIds:ids};
 }
 
 function normalizeProject(project: ProjectState): ProjectState {
@@ -582,7 +629,7 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         const [base] = editableSelection(project);
         if (!base?.metadata?.massing || project.selectedIds.length !== 1 || (base.elevationOffset ?? 0) + base.height > 200) return;
         commit("Geschoss kopiert", current => {
-          const copies = cloneSelectionBatch(withHostedOpenings([base],current.entities), current.bim, entity => ({
+          const copies = cloneSelectionBatch(withWallParts([base],current.entities), current.bim, entity => ({
             ...entity, elevationOffset: (entity.elevationOffset ?? 0) + base.height,
             points: entity.points.map(p => ({ ...p })), position: { ...entity.position }
           }), "Obergeschoss");
@@ -594,10 +641,12 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         });
       },
       duplicateSelected: () => {
-        const selected = withHostedOpenings(editableSelection(project),project.entities);
+        const selected = withWallParts(editableSelection(project),project.entities);
         if (selected.length === 0) return;
         commit("Auswahl dupliziert", current => {
           const idMap = new Map(selected.map(entity => [entity.id, makeId(entity.kind)]));
+          if (selected.some(e=>e.metadata?.objectType==="facade-panel" && !idMap.has(hostId(e) ?? "")))
+            return "Das Fassadenmodul zusammen mit seiner Wand duplizieren.";
           const groupMap = new Map<string, string>();
           const instanceMap = new Map<string, string>();
           const reserved: CadEntity[] = [];
@@ -620,6 +669,7 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
             if (oldEndId && idMap.has(oldEndId)) metadata.connectionEndId = idMap.get(oldEndId)!;
             const oldHostWallId = typeof metadata.hostWallId === "string" ? metadata.hostWallId : undefined;
             if (oldHostWallId && idMap.has(oldHostWallId)) metadata.hostWallId = idMap.get(oldHostWallId)!;
+            if (typeof metadata.facadeHostId==="string") metadata.facadeHostId=idMap.get(metadata.facadeHostId) ?? metadata.facadeHostId;
             if (isHostedOpening(entity) && oldHostWallId && !idMap.has(oldHostWallId)) {
               const wall = current.entities.find(e=>e.id===oldHostWallId);
               const ratio = wall && freeOpeningRatio(entity,wall,[...current.entities,...reserved]);
@@ -631,9 +681,10 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
           });
           const placed = duplicates.filter(e => e !== null);
           if (placed.length !== selected.length) return "Keine Kopie erstellt: Auf diesem Wandabschnitt ist nicht genug Platz.";
+          const names=new Map(placed.map(e=>[e.id,e.name]));
           const duplicateBim = current.bim.flatMap(item => {
             const entityId = idMap.get(item.entityId);
-            return entityId ? [copyBimLinks(item,entityId,idMap)] : [];
+            return entityId ? [copyBimLinks(item,entityId,idMap,names)] : [];
           });
           return {
             ...current,
@@ -645,17 +696,9 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
       },
       offsetSelected: offset => {
         if (!Number.isFinite(offset) || Math.abs(offset) < 0.001 || editableSelection(project).length === 0) return;
-        commit("Versatzkopie erstellt", current => {
-          const source = editableSelection(current);
-          const copies = cloneSelectionBatch(source, current.bim, entity => offsetEntity(entity, offset), `Versatz ${offset.toFixed(2)} m`);
-          if (!copies.entities.length) return current;
-          return {
-            ...current,
-            entities: refreshDynamicConnections([...current.entities, ...copies.entities]),
-            bim: [...current.bim, ...copies.bim],
-            selectedIds: copies.entities.map(entity => entity.id)
-          };
-        });
+        commit("Versatzkopie erstellt", current => copyWallBatches(current, [
+          {apply: e=>offsetEntity(e,offset),name:`Versatz ${offset.toFixed(2)} m`}
+        ]));
       },
       mirrorSelected: (axis, copy) => {
         const selected = editableSelection(project);
@@ -664,19 +707,17 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         const origin = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
         commit(copy ? "Spiegelkopie erstellt" : "Auswahl gespiegelt", current => {
           const source = editableSelection(current);
-          if (copy) {
-            const copies = cloneSelectionBatch(source, current.bim, entity => mirrorEntity(entity, axis, origin), axis === "vertical" ? "Spiegel Y" : "Spiegel X");
-            return {
-              ...current,
-              entities: refreshDynamicConnections([...current.entities, ...copies.entities]),
-              bim: [...current.bim, ...copies.bim],
-              selectedIds: copies.entities.map(entity => entity.id)
-            };
-          }
+          if (copy) return copyWallBatches(current, [
+            {apply:e=>mirrorEntity(e,axis,origin),name:axis==="vertical"?"Spiegel Y":"Spiegel X",mirror:true}
+          ]);
           const ids = new Set(source.map(entity => entity.id));
           return {
             ...current,
-            entities: refreshDynamicConnections(current.entities.map(entity => ids.has(entity.id) ? mirrorEntity(entity, axis, origin) : entity))
+            entities: refreshDynamicConnections(current.entities.map(entity => {
+              const parent = hostId(entity);
+              if (parent) return ids.has(parent) ? mirrorWallPart(entity) : entity;
+              return ids.has(entity.id) ? mirrorEntity(entity, axis, origin) : entity;
+            }))
           };
         });
       },
@@ -687,23 +728,12 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         const spacingX = Number.isFinite(options.spacingX) ? options.spacingX : 0;
         const spacingY = Number.isFinite(options.spacingY) ? options.spacingY : 0;
         commit("Rechteckige Anordnung erstellt", current => {
-          const source = editableSelection(current);
-          const batches = [] as ReturnType<typeof cloneSelectionBatch>[];
-          for (let row = 0; row < rows; row += 1) {
-            for (let column = 0; column < columns; column += 1) {
-              if (row === 0 && column === 0) continue;
-              const delta = { x: column * spacingX, y: row * spacingY };
-              batches.push(cloneSelectionBatch(source, current.bim, entity => translateEntity(entity, delta), `Array ${row + 1}/${column + 1}`));
-            }
-          }
-          const entities = batches.flatMap(batch => batch.entities);
-          const bim = batches.flatMap(batch => batch.bim);
-          return {
-            ...current,
-            entities: refreshDynamicConnections([...current.entities, ...entities]),
-            bim: [...current.bim, ...bim],
-            selectedIds: entities.map(entity => entity.id)
-          };
+          const steps = Array.from({length:rows*columns-1},(_,i)=>{
+            const row=Math.floor((i+1)/columns),column=(i+1)%columns;
+            const delta={x:column*spacingX,y:row*spacingY};
+            return {apply:(e:CadEntity)=>translateEntity(e,delta),name:`Array ${row+1}/${column+1}`};
+          });
+          return copyWallBatches(current,steps);
         });
       },
       createPolarArray: options => {
@@ -712,19 +742,10 @@ export function ProjectStoreProvider({ children }: { children: ReactNode }) {
         if (Math.abs(totalAngle) < 0.01 || editableSelection(project).length === 0) return;
         const step = Math.abs(totalAngle) >= 359.999 ? totalAngle / count : totalAngle / (count - 1);
         commit("Polare Anordnung erstellt", current => {
-          const source = editableSelection(current);
-          const batches = Array.from({ length: count - 1 }, (_, index) => {
-            const angle = step * (index + 1);
-            return cloneSelectionBatch(source, current.bim, entity => polarTransformEntity(entity, options.center, angle, options.rotateItems), `Polar ${index + 2}/${count}`);
-          });
-          const entities = batches.flatMap(batch => batch.entities);
-          const bim = batches.flatMap(batch => batch.bim);
-          return {
-            ...current,
-            entities: refreshDynamicConnections([...current.entities, ...entities]),
-            bim: [...current.bim, ...bim],
-            selectedIds: entities.map(entity => entity.id)
-          };
+          return copyWallBatches(current, Array.from({length:count-1},(_,i)=>({
+            apply:(e:CadEntity)=>polarTransformEntity(e,options.center,step*(i+1),options.rotateItems),
+            name:`Polar ${i+2}/${count}`
+          })));
         });
       },
       trimOrExtendSelected: mode => {
