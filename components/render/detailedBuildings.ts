@@ -158,8 +158,12 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
       part(inside,o.x,bot+o.height/2,inset+t*.16,o.width-2*frame,o.height-2*frame,Math.min(.035,t*.2));
       if(o.type==="window"){
         if(o.width>.8)part(trim,o.x,bot+o.height/2,inset,frame*.68,o.height-2*frame,frameDepth);
+        // A transom/mullion divides tall glazing and produces a believable
+        // frame rhythm instead of a single flat blue rectangle.
+        if(o.height>1.15)part(trim,o.x,bot+o.height*.52,inset,Math.max(.05,o.width-2*frame),frame*.58,frameDepth);
         const sillDepth=Math.min(t+.055, t+margin*.9);
         part(sill,o.x,bot+frame*.12,t-sillDepth/2,o.width+Math.min(.12,length*.01),frame*.65,sillDepth);
+        part(sill,o.x,top-frame*.12,inset,o.width+Math.min(.08,length*.008),frame*.42,frameDepth*.7);
       }else if(o.type==="door")part(sill,b-frame*2,bot+o.height*.48,inset-frameDepth*.6,frame*.28,Math.min(.24,o.height*.13),frame*.36);
     }
     panel(cursor,length/2,floorBottom,floorTop);
@@ -201,6 +205,12 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
     }else facade(axis,sign,ops,baseH,eave);
   }
   buildFacade("x",-1,true,false);buildFacade("x",1,false,false);buildFacade("z",-1,false,true);buildFacade("z",1,false,true);
+  // Fine corner pilasters and a continuous cornice make the massing read as
+  // a finished building, especially in the neutral preview material.
+  const corner=Math.min(.14,aw*.025,ad*.025);
+  for(const x of [-aw/2+corner/2,aw/2-corner/2]) for(const z of [-ad/2+corner/2,ad/2-corner/2])
+    box(trim,x,eave/2,z,corner,eave,corner);
+  if(!garage && !shed) box(trim,0,eave-.055,0,aw+.12,.11,ad+.12);
 
   if(pitched){
     const ratio=2*margin/w, ridge=h-cap, y=(eave+cap-h*ratio)/(1-ratio), slope=Math.hypot(w/2,h-y), gz=ad/2;
