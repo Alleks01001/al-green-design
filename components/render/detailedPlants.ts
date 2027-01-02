@@ -32,26 +32,28 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
   const blooms:Cluster[]=[];
   const count=quality==="preview"?22:quality==="ultra"?72:44;
   if(type==="tree") {
-    branch(new THREE.Vector3(),new THREE.Vector3(0,h*.72,0),Math.min(w,d,h)*.045);
+    const profile=treeProfile!;
+    branch(new THREE.Vector3(),new THREE.Vector3(0,h*profile.trunkHeight,0),Math.min(w,d,h)*profile.trunkRadius);
     const forks:THREE.Vector3[]=[];
-    for(let i=0;i<8;i++){
-      const a=i*2.399963+rnd()*.36;
-      const start=new THREE.Vector3(0,h*(.28+i*.047),0);
-      const tip=new THREE.Vector3(Math.cos(a)*w*.17,start.y+h*(.12+rnd()*.1),Math.sin(a)*d*.17);
-      branch(start,tip,Math.min(w,d,h)*.019);
-      forks.push(tip);
+    for(let i=0;i<profile.branchCount;i++){
+      const t=(i+.5)/profile.branchCount, angle=i*2.399963+rnd()*.24;
+      const start=new THREE.Vector3(0,h*(profile.branchStart+t*profile.branchSpan),0);
+      const spread=profile.shape==="columnar" ? .13+.11*(1-t) : profile.shape==="conical" ? .12+.30*(1-t) : .20+.18*(1-t);
+      const tip=new THREE.Vector3(Math.cos(angle)*w*spread,start.y+h*(.07+rnd()*.10),Math.sin(angle)*d*spread);
+      branch(start,tip,Math.min(w,d,h)*(.011-.004*t)); forks.push(tip);
     }
     for(let i=0;i<count;i++){
-      const a=rnd()*Math.PI*2,t=rnd(),r=Math.sqrt(rnd())*(definition?.evergreen?(1-t*.75):Math.sin(Math.PI*(.18+t*.72)));
-      const s=.11+rnd()*.12;
-      leaves.push({x:Math.cos(a)*w*.32*r,y:h*(.43+.45*t),z:Math.sin(a)*d*.32*r,sx:w*s,sy:h*(.09+rnd()*.08),sz:d*s});
-      const v=leaves[i],tip=new THREE.Vector3(v.x,v.y,v.z);
-      const fork=forks.reduce((a,b)=>a.distanceToSquared(tip)<b.distanceToSquared(tip)?a:b);
-      branch(fork,tip,Math.min(w,d,h)*.006);
+      const angle=rnd()*Math.PI*2,t=rnd();
+      const crown=profile.shape==="conical" ? .22+.78*(1-t) : profile.shape==="columnar" ? .72 : 1;
+      const radial=Math.sqrt(rnd())*crown, droop=profile.shape==="weeping" ? radial*.12 : 0;
+      const s=(.10+rnd()*.13)*profile.leafScale;
+      const v={x:Math.cos(angle)*w*.39*radial,y:h*(profile.canopyBase+profile.canopyHeight*t)-h*droop,z:Math.sin(angle)*d*.39*radial,sx:w*s,sy:h*(.075+rnd()*.075),sz:d*s};
+      leaves.push(v);
+      const tip=new THREE.Vector3(v.x,v.y,v.z), fork=forks.reduce((a,b)=>a.distanceToSquared(tip)<b.distanceToSquared(tip)?a:b);
+      branch(fork,tip,Math.min(w,d,h)*(.006+rnd()*.002));
     }
     const boughs=new THREE.InstancedMesh(new THREE.CylinderGeometry(.53,1,1,7),stemMat,wood.length);
-    boughs.name="plant:branches";
-    wood.forEach((m,i)=>boughs.setMatrixAt(i,m));
+    boughs.name="plant:branches"; wood.forEach((m,i)=>boughs.setMatrixAt(i,m));
     boughs.castShadow=true;boughs.receiveShadow=true;root.add(boughs);
   } else if(type==="grass") {
     stemMat.dispose();
