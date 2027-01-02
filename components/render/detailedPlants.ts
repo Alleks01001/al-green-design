@@ -16,12 +16,13 @@ type TreeProfile = {
   canopyBase: number; canopyHeight: number; trunkRadius: number; leafScale: number;
   bark: string; foliage: string;
 };
-function profileForTree(botanicalName: string | undefined, evergreen: boolean): TreeProfile {
+function profileForTree(botanicalName: string | undefined, evergreen: boolean, shapeHint?: string): TreeProfile {
+  const hinted = shapeHint === "round" || shapeHint === "conical" || shapeHint === "columnar" || shapeHint === "weeping" ? shapeHint : undefined;
   const name=(botanicalName ?? "").toLowerCase();
-  if(/picea|abies|pinus|taxus|thuja|juniper/.test(name)) return {shape:"conical",branchCount:10,trunkHeight:.72,branchStart:.20,branchSpan:.46,canopyBase:.30,canopyHeight:.64,trunkRadius:.055,leafScale:.92,bark:"#594538",foliage:"#2f633f"};
-  if(/betula|birch/.test(name)) return {shape:"columnar",branchCount:9,trunkHeight:.68,branchStart:.27,branchSpan:.39,canopyBase:.36,canopyHeight:.52,trunkRadius:.043,leafScale:.78,bark:"#b8b2a7",foliage:"#719b55"};
-  if(/salix|weeping|pendula/.test(name)) return {shape:"weeping",branchCount:11,trunkHeight:.62,branchStart:.23,branchSpan:.34,canopyBase:.28,canopyHeight:.46,trunkRadius:.052,leafScale:.86,bark:"#665044",foliage:"#4e8248"};
-  if(/prunus|malus|pyrus|fruit|cherry|apple/.test(name)) return {shape:"round",branchCount:10,trunkHeight:.66,branchStart:.25,branchSpan:.37,canopyBase:.40,canopyHeight:.46,trunkRadius:.05,leafScale:.9,bark:"#63483a",foliage:"#668d49"};
+  if(hinted === "conical" || /picea|abies|pinus|taxus|thuja|juniper/.test(name)) return {shape:"conical",branchCount:10,trunkHeight:.72,branchStart:.20,branchSpan:.46,canopyBase:.30,canopyHeight:.64,trunkRadius:.055,leafScale:.92,bark:"#594538",foliage:"#2f633f"};
+  if(hinted === "columnar" || /betula|birch/.test(name)) return {shape:"columnar",branchCount:9,trunkHeight:.68,branchStart:.27,branchSpan:.39,canopyBase:.36,canopyHeight:.52,trunkRadius:.043,leafScale:.78,bark:"#b8b2a7",foliage:"#719b55"};
+  if(hinted === "weeping" || /salix|weeping/.test(name)) return {shape:"weeping",branchCount:11,trunkHeight:.62,branchStart:.23,branchSpan:.34,canopyBase:.28,canopyHeight:.46,trunkRadius:.052,leafScale:.86,bark:"#665044",foliage:"#4e8248"};
+  if(hinted === "round" || /prunus|malus|pyrus|fruit|cherry|apple/.test(name)) return {shape:"round",branchCount:10,trunkHeight:.66,branchStart:.25,branchSpan:.37,canopyBase:.40,canopyHeight:.46,trunkRadius:.05,leafScale:.9,bark:"#63483a",foliage:"#668d49"};
   return evergreen ? {shape:"round",branchCount:10,trunkHeight:.70,branchStart:.22,branchSpan:.44,canopyBase:.35,canopyHeight:.52,trunkRadius:.052,leafScale:.9,bark:"#574338",foliage:"#396a43"} : {shape:"round",branchCount:9,trunkHeight:.67,branchStart:.24,branchSpan:.40,canopyBase:.40,canopyHeight:.46,trunkRadius:.048,leafScale:.92,bark:"#72513c",foliage:"#517d42"};
 }
 
@@ -30,7 +31,8 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
   const factor=growthFactor(definition,years);
   const w=Math.max(.25,entity.width*factor),d=Math.max(.25,entity.depth*factor),h=Math.max(.24,entity.height*factor);
   const type=definition?.category ?? (entity.height>2.5?"tree":"shrub");
-  const treeProfile=type==="tree" ? profileForTree(definition?.botanicalName, Boolean(definition?.evergreen)) : null;
+  const treeShape=String(entity.metadata?.treeShape ?? "");
+  const treeProfile=type==="tree" ? profileForTree(definition?.botanicalName, Boolean(definition?.evergreen), treeShape) : null;
   const rnd=randomFor(entity.id);
   root.position.set(entity.position.x,baseY,entity.position.y);
   root.rotation.y=THREE.MathUtils.degToRad(entity.rotation);
@@ -73,7 +75,6 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
     boughs.castShadow=true;boughs.receiveShadow=true;root.add(boughs);
   } else if(type==="grass") {
     stemMat.dispose();
-    // Broad tapered blades in a single instanced mesh instead of dozens of draw calls.
     const bladeGeometry=new THREE.BufferGeometry();
     bladeGeometry.setAttribute("position",new THREE.Float32BufferAttribute([-.5,0,0,.5,0,0,.27,.54,.24,-.27,.54,.24,0,1,.65],3));
     bladeGeometry.setIndex([0,1,2,0,2,3,3,2,4]);bladeGeometry.computeVertexNormals();
@@ -114,8 +115,6 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
     });
     mesh.castShadow=true;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();root.add(mesh);
   }
-  // A shaded core carries the canopy silhouette. Folded sprays break up the
-  // edge with individual leaves without allocating one mesh per twig.
   const spray = new THREE.BufferGeometry();
   const vertices:number[] = [];
   for (let i=0;i<5;i++) {
