@@ -8,10 +8,10 @@ import { polylineLength } from "@/core/cad/geometry";
 import type { CadEntity } from "@/types/domain";
 
 export function StructuralOverview({ entity, emptyMessage = "Gebäude, Wand oder Tragwerk im Plan auswählen." }: { entity?: CadEntity; emptyMessage?: string }) {
-  const [span,setSpan]=useState("");
-  const [load,setLoad]=useState("");
-  const [sectionWidth,setSectionWidth]=useState("");
-  const [sectionDepth,setSectionDepth]=useState("");
+  const [span,setSpan]=useState(() => String(entity?.metadata?.structuralSpanM ?? ""));
+  const [load,setLoad]=useState(() => String(entity?.metadata?.structuralLineLoadKNm ?? ""));
+  const [sectionWidth,setSectionWidth]=useState(() => String(entity?.metadata?.structuralSectionWidthMm ?? ""));
+  const [sectionDepth,setSectionDepth]=useState(() => String(entity?.metadata?.structuralSectionDepthMm ?? ""));
   const [strength,setStrength]=useState(() => String(entity?.metadata?.structuralStrengthMPa ?? ""));
   const [loadCase,setLoadCase]=useState(() => String(entity?.metadata?.structuralLoadCase ?? "Nutzlast + Eigengewicht"));
   const store = useProjectStore();
