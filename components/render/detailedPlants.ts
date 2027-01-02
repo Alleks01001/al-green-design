@@ -10,16 +10,32 @@ function randomFor(id: string) {
 
 const flowers: Record<string,string> = {"rosa":"#d78da6","rosa/blau":"#a489c5","rot":"#b74352","violett":"#8870b3","violettblau":"#7275b8","weiß":"#f0ebdc","weiß/rosa":"#f0d7dc","purpur":"#b04b8b","gelb":"#e7c452","goldgelb":"#dfad38","altrosa":"#be8496","gelbgrün":"#b9be72","silbrig":"#c3c4b8","braungold":"#b79a61","goldbraun":"#a68c57","braunviolett":"#977b87","grünbraun":"#9d9a64","gelblich":"#d4c986","grün":"#819762"};
 
+type TreeProfile = {
+  shape: "round" | "conical" | "columnar" | "weeping";
+  branchCount: number; trunkHeight: number; branchStart: number; branchSpan: number;
+  canopyBase: number; canopyHeight: number; trunkRadius: number; leafScale: number;
+  bark: string; foliage: string;
+};
+function profileForTree(botanicalName: string | undefined, evergreen: boolean): TreeProfile {
+  const name=(botanicalName ?? "").toLowerCase();
+  if(/picea|abies|pinus|taxus|thuja|juniper/.test(name)) return {shape:"conical",branchCount:10,trunkHeight:.72,branchStart:.20,branchSpan:.46,canopyBase:.30,canopyHeight:.64,trunkRadius:.055,leafScale:.92,bark:"#594538",foliage:"#2f633f"};
+  if(/betula|birch/.test(name)) return {shape:"columnar",branchCount:9,trunkHeight:.68,branchStart:.27,branchSpan:.39,canopyBase:.36,canopyHeight:.52,trunkRadius:.043,leafScale:.78,bark:"#b8b2a7",foliage:"#719b55"};
+  if(/salix|weeping|pendula/.test(name)) return {shape:"weeping",branchCount:11,trunkHeight:.62,branchStart:.23,branchSpan:.34,canopyBase:.28,canopyHeight:.46,trunkRadius:.052,leafScale:.86,bark:"#665044",foliage:"#4e8248"};
+  if(/prunus|malus|pyrus|fruit|cherry|apple/.test(name)) return {shape:"round",branchCount:10,trunkHeight:.66,branchStart:.25,branchSpan:.37,canopyBase:.40,canopyHeight:.46,trunkRadius:.05,leafScale:.9,bark:"#63483a",foliage:"#668d49"};
+  return evergreen ? {shape:"round",branchCount:10,trunkHeight:.70,branchStart:.22,branchSpan:.44,canopyBase:.35,canopyHeight:.52,trunkRadius:.052,leafScale:.9,bark:"#574338",foliage:"#396a43"} : {shape:"round",branchCount:9,trunkHeight:.67,branchStart:.24,branchSpan:.40,canopyBase:.40,canopyHeight:.46,trunkRadius:.048,leafScale:.92,bark:"#72513c",foliage:"#517d42"};
+}
+
 export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: number, years: number, selected: boolean, quality: RenderQuality) {
   const definition=definitionForEntity(entity);
   const factor=growthFactor(definition,years);
   const w=Math.max(.25,entity.width*factor),d=Math.max(.25,entity.depth*factor),h=Math.max(.24,entity.height*factor);
   const type=definition?.category ?? (entity.height>2.5?"tree":"shrub");
+  const treeProfile=type==="tree" ? profileForTree(definition?.botanicalName, Boolean(definition?.evergreen)) : null;
   const rnd=randomFor(entity.id);
   root.position.set(entity.position.x,baseY,entity.position.y);
   root.rotation.y=THREE.MathUtils.degToRad(entity.rotation);
-  const foliage=new THREE.Color(selected?"#83a65c":definition?.evergreen?"#375e42":type==="grass"?"#829c58":"#517d42");
-  const stemMat=new THREE.MeshStandardMaterial({color:definition?.botanicalName.startsWith("Betula")?"#b4a99b":"#72513c",roughness:.96});
+  const foliage=new THREE.Color(selected?"#83a65c":type==="tree" ? treeProfile!.foliage : definition?.evergreen?"#375e42":type==="grass"?"#829c58":"#517d42");
+  const stemMat=new THREE.MeshStandardMaterial({color:type==="tree" ? treeProfile!.bark : "#72513c",roughness:.96});
   const wood:THREE.Matrix4[]=[];
   const up=new THREE.Vector3(0,1,0);
   const branch=(a:THREE.Vector3,b:THREE.Vector3,r:number) => {
@@ -32,26 +48,28 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
   const blooms:Cluster[]=[];
   const count=quality==="preview"?22:quality==="ultra"?72:44;
   if(type==="tree") {
-    branch(new THREE.Vector3(),new THREE.Vector3(0,h*.72,0),Math.min(w,d,h)*.045);
+    const profile=treeProfile!;
+    branch(new THREE.Vector3(),new THREE.Vector3(0,h*profile.trunkHeight,0),Math.min(w,d,h)*profile.trunkRadius);
     const forks:THREE.Vector3[]=[];
-    for(let i=0;i<8;i++){
-      const a=i*2.399963+rnd()*.36;
-      const start=new THREE.Vector3(0,h*(.28+i*.047),0);
-      const tip=new THREE.Vector3(Math.cos(a)*w*.17,start.y+h*(.12+rnd()*.1),Math.sin(a)*d*.17);
-      branch(start,tip,Math.min(w,d,h)*.019);
-      forks.push(tip);
+    for(let i=0;i<profile.branchCount;i++){
+      const t=(i+.5)/profile.branchCount, angle=i*2.399963+rnd()*.24;
+      const start=new THREE.Vector3(0,h*(profile.branchStart+t*profile.branchSpan),0);
+      const spread=profile.shape==="columnar" ? .13+.11*(1-t) : profile.shape==="conical" ? .12+.30*(1-t) : .20+.18*(1-t);
+      const tip=new THREE.Vector3(Math.cos(angle)*w*spread,start.y+h*(.07+rnd()*.10),Math.sin(angle)*d*spread);
+      branch(start,tip,Math.min(w,d,h)*(.011-.004*t)); forks.push(tip);
     }
     for(let i=0;i<count;i++){
-      const a=rnd()*Math.PI*2,t=rnd(),r=Math.sqrt(rnd())*(definition?.evergreen?(1-t*.75):Math.sin(Math.PI*(.18+t*.72)));
-      const s=.11+rnd()*.12;
-      leaves.push({x:Math.cos(a)*w*.32*r,y:h*(.43+.45*t),z:Math.sin(a)*d*.32*r,sx:w*s,sy:h*(.09+rnd()*.08),sz:d*s});
-      const v=leaves[i],tip=new THREE.Vector3(v.x,v.y,v.z);
-      const fork=forks.reduce((a,b)=>a.distanceToSquared(tip)<b.distanceToSquared(tip)?a:b);
-      branch(fork,tip,Math.min(w,d,h)*.006);
+      const angle=rnd()*Math.PI*2,t=rnd();
+      const crown=profile.shape==="conical" ? .22+.78*(1-t) : profile.shape==="columnar" ? .72 : 1;
+      const radial=Math.sqrt(rnd())*crown, droop=profile.shape==="weeping" ? radial*.22 : 0;
+      const s=(.10+rnd()*.13)*profile.leafScale;
+      const v={x:Math.cos(angle)*w*.39*radial,y:h*(profile.canopyBase+profile.canopyHeight*t)-h*droop,z:Math.sin(angle)*d*.39*radial,sx:w*s,sy:h*(.075+rnd()*.075),sz:d*s};
+      leaves.push(v);
+      const tip=new THREE.Vector3(v.x,v.y,v.z), fork=forks.reduce((a,b)=>a.distanceToSquared(tip)<b.distanceToSquared(tip)?a:b);
+      branch(fork,tip,Math.min(w,d,h)*(.006+rnd()*.002));
     }
     const boughs=new THREE.InstancedMesh(new THREE.CylinderGeometry(.53,1,1,7),stemMat,wood.length);
-    boughs.name="plant:branches";
-    wood.forEach((m,i)=>boughs.setMatrixAt(i,m));
+    boughs.name="plant:branches"; wood.forEach((m,i)=>boughs.setMatrixAt(i,m));
     boughs.castShadow=true;boughs.receiveShadow=true;root.add(boughs);
   } else if(type==="grass") {
     stemMat.dispose();
