@@ -61,7 +61,7 @@ export function addDetailedPlant(root: THREE.Group, entity: CadEntity, baseY: nu
     for(let i=0;i<count;i++){
       const angle=rnd()*Math.PI*2,t=rnd();
       const crown=profile.shape==="conical" ? .22+.78*(1-t) : profile.shape==="columnar" ? .72 : 1;
-      const radial=Math.sqrt(rnd())*crown, droop=profile.shape==="weeping" ? radial*.12 : 0;
+      const radial=Math.sqrt(rnd())*crown, droop=profile.shape==="weeping" ? radial*.22 : 0;
       const s=(.10+rnd()*.13)*profile.leafScale;
       const v={x:Math.cos(angle)*w*.39*radial,y:h*(profile.canopyBase+profile.canopyHeight*t)-h*droop,z:Math.sin(angle)*d*.39*radial,sx:w*s,sy:h*(.075+rnd()*.075),sz:d*s};
       leaves.push(v);
