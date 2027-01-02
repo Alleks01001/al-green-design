@@ -4,6 +4,7 @@ import { entityArea, entityCenter, entityVolume, polylineLength, roundMetric } f
 import { calculateLineCost, calculateProjectCost } from "@/engines/cost/costEngine";
 import { useProjectStore } from "@/stores/projectStore";
 import { StructuralOverview } from "./StructuralOverview";
+import { downloadProjectIfc } from "@/lib/bim/exportIfc";
 import type { BimProperties, CadEntity, MaintenanceCycle, ProjectPhase } from "@/types/domain";
 
 const phases: ProjectPhase[] = ["Bestand", "Abbruch", "Neubau", "Optional"];
@@ -33,6 +34,10 @@ export function BimInspector() {
     const a = document.createElement("a"); a.href = url; a.download = "AL_Green_Design_BIM_Mengen_Kosten.csv"; a.click(); URL.revokeObjectURL(url);
   }
 
+  function exportIfc() {
+    downloadProjectIfc({ projectName: store.name, entities, bim, layers });
+  }
+
   return <aside className="inspector">
     <section className="inspectorSection">
       <div className="sectionHeading"><div><span className="eyebrow">CAD / BIM 2.2</span><h2>Eigenschaften</h2></div><span className="selectionCount">{selectedIds.length} gewählt</span></div>
@@ -51,7 +56,7 @@ export function BimInspector() {
 
     <StructuralOverview key={selectedIds.length===1 ? selected?.id : "none"} entity={selectedIds.length===1 ? selected : undefined}/>
     <section className="inspectorSection">
-      <div className="sectionHeading"><h2>Kosten & Ökologie</h2><button type="button" onClick={exportBimCsv}>CSV</button></div>
+      <div className="sectionHeading"><h2>Kosten & Ökologie</h2><div><button type="button" onClick={exportBimCsv}>CSV</button><button type="button" onClick={exportIfc}>IFC</button></div></div>
       {bim.some(item=>item.custom?.estimateMissing===true) && <p className="muted">Teilsumme: Katalogobjekte mit offenem Preis/CO₂ sind nicht vollständig bewertet.</p>}
       <label className="compactField"><span>Umsatzsteuer %</span><input type="number" min="0" step="0.5" defaultValue={vatPercent} onBlur={e => setVatPercent(Number(e.target.value) || 0)} /></label>
       <div className="metricGrid">
