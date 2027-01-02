@@ -32,6 +32,7 @@ import { LandscapeTools } from "@/components/terrain/LandscapeTools";
 import { PlantIntelligencePanel } from "@/components/plants/PlantIntelligencePanel";
 import { FoundationPanel } from "@/components/system/FoundationPanel";
 import { MediaImportPanel } from "@/components/import/MediaImportPanel";
+import ScanStudio from "@/components/scan/ScanStudio";
 import { useProjectPersistence, useProjectStore } from "@/stores/projectStore";
 import type { CadEntity, CadTool, ProjectFile, Vec2 } from "@/types/domain";
 import { STUDIO_BUILD_LABEL, STUDIO_PACKAGE_VERSION } from "@/core/platform/version";
@@ -61,7 +62,7 @@ const tools: Array<{ id: CadTool; label: string; icon: string }> = [
 ];
 
 const workspaces = [
-  ["architecture", "Architektur"], ["catalog", "Objektdatenbank"], ["cad", "Zeichnen"],
+  ["architecture", "Architektur"], ["catalog", "Objektdatenbank"], ["cad", "Zeichnen"], ["scan", "LiDAR-Scan"],
   ["landscape", "Landschaft"], ["visual", "3D & KI"], ["properties", "Eigenschaften"], ["project", "Projekt"]
 ] as const;
 type Workspace = typeof workspaces[number][0];
@@ -770,6 +771,7 @@ export function StudioShell() {
             <FoundationPanel /><MediaImportPanel />
             <small title={STUDIO_BUILD_LABEL}>V3.1 Professional CAD · {STUDIO_PACKAGE_VERSION}</small></div>
           <div hidden={workspace !== "properties"}><BimInspector /></div>
+          <div hidden={workspace !== "scan"}><ScanStudio /></div>
         </div>
       </header>
 
