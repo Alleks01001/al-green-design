@@ -4,10 +4,12 @@ export type LiDARBridgeStatus = {
   message: string;
 };
 
+export type NativeScanAction = 'start' | 'stop' | 'export';
+
 export type NativeScanRequest = {
-  action: 'start';
+  action: NativeScanAction;
   projectId: string;
-  requestedOutputs: Array<'mesh' | 'pointCloud' | 'depth' | 'cameraFrames'>;
+  requestedOutputs?: Array<'mesh' | 'pointCloud' | 'depth' | 'cameraFrames'>;
 };
 
 declare global {
@@ -22,6 +24,7 @@ declare global {
     ALGreenAndroidLiDAR?: {
       startScan?: (payload: string) => void;
       stopScan?: () => void;
+      exportScan?: () => void;
     };
     ALGreenNativeScanResult?: (payload: unknown) => void;
   }
@@ -55,24 +58,46 @@ export function detectLiDARBridge(): LiDARBridgeStatus {
   };
 }
 
-export function startNativeLiDARScan(projectId: string) {
+export function sendNativeLiDARAction(action: NativeScanAction, projectId = 'current-project') {
+  if (typeof window === 'undefined') return false;
+
   const payload: NativeScanRequest = {
-    action: 'start',
+    action,
     projectId,
     requestedOutputs: ['mesh', 'pointCloud', 'depth', 'cameraFrames']
   };
-
-  if (typeof window === 'undefined') return false;
 
   if (window.webkit?.messageHandlers?.ALGreenLiDAR) {
     window.webkit.messageHandlers.ALGreenLiDAR.postMessage(payload);
     return true;
   }
 
-  if (window.ALGreenAndroidLiDAR?.startScan) {
+  if (action === 'start' && window.ALGreenAndroidLiDAR?.startScan) {
     window.ALGreenAndroidLiDAR.startScan(JSON.stringify(payload));
     return true;
   }
 
+  if (action === 'stop' && window.ALGreenAndroidLiDAR?.stopScan) {
+    window.ALGreenAndroidLiDAR.stopScan();
+    return true;
+  }
+
+  if (action === 'export' && window.ALGreenAndroidLiDAR?.exportScan) {
+    window.ALGreenAndroidLiDAR.exportScan();
+    return true;
+  }
+
   return false;
+}
+
+export function startNativeLiDARScan(projectId: string) {
+  return sendNativeLiDARAction('start', projectId);
+}
+
+export function stopNativeLiDARScan(projectId = 'current-project') {
+  return sendNativeLiDARAction('stop', projectId);
+}
+
+export function exportNativeLiDARScan(projectId = 'current-project') {
+  return sendNativeLiDARAction('export', projectId);
 }
