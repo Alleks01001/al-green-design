@@ -909,6 +909,28 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
       }
       return null;
     }
+
+    function pointInPolygon(point: Vec2, polygon: Vec2[]) {
+      let inside = false;
+      for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const a = polygon[i], b = polygon[j];
+        const crosses = (a.y > point.y) !== (b.y > point.y) &&
+          point.x < (b.x - a.x) * (point.y - a.y) / ((b.y - a.y) || Number.EPSILON) + a.x;
+        if (crosses) inside = !inside;
+      }
+      return inside;
+    }
+
+    function fallbackStoreyHit(event: PointerEvent) {
+      if (!cut) return null;
+      const ground = groundAt(event, cut.floor);
+      if (!ground) return null;
+      const point = { x: ground.x, y: ground.z };
+      const entity = [...visible].reverse().find(item =>
+        item.metadata?.massing === true && item.points.length >= 3 && pointInPolygon(point, item.points)
+      );
+      return entity ? { id: entity.id, point: ground } : null;
+    }
     function groundAt(event: ScreenPoint, y = 0) {
       return rayAt(event).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
     }
@@ -1250,7 +1272,8 @@ export function ThreeViewport({ cut, commandHost, activeFace, onFacePick, footpr
         return;
       }
       if (pointerMoved || event.altKey || drawing) return;
-      const hitId = hitAt(event)?.id;
+      const hit = hitAt(event) ?? fallbackStoreyHit(event);
+      const hitId = hit?.id;
       if (!hitId) {
         if (!event.shiftKey) actions.current.setSelectedIds([]);
       } else if (event.shiftKey) {
