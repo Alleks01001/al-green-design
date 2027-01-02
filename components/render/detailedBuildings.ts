@@ -207,7 +207,7 @@ export function addDetailedBuilding(root:THREE.Group,entity:CadEntity,base:THREE
   buildFacade("x",-1,true,false);buildFacade("x",1,false,false);buildFacade("z",-1,false,true);buildFacade("z",1,false,true);
   // Fine corner pilasters and a continuous cornice make the massing read as
   // a finished building, especially in the neutral preview material.
-  const corner=Math.min(.14,aw*.025,ad*.025);
+  const corner=Math.min(.14,aw*.025,ad*.025,eave*.02);
   for(const x of [-aw/2+corner/2,aw/2-corner/2]) for(const z of [-ad/2+corner/2,ad/2-corner/2])
     box(trim,x,eave/2,z,corner,eave,corner);
   if(!garage && !shed) box(trim,0,eave-.055,0,aw+.12,.11,ad+.12);
